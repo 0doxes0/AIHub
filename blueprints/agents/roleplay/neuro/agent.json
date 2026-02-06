@@ -1,0 +1,20 @@
+{
+    "agent_id": "neuro",
+    "display_name": "Neuro",
+    "description": "牛肉",
+    "persona_id": "neuro",
+    "role_id": "roleplay",
+    "schema_id": "roleplay_output",
+    "llm_model": "gemini-2.5-flash",
+    "temperature": 0.5,
+    "accent_color": "#9A7EFFFF",
+    "avatar_filename": "neuro.png",
+    "enable_tts": true,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    }
+}

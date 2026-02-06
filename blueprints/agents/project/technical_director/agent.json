@@ -1,0 +1,20 @@
+{
+    "agent_id": "technical_director",
+    "display_name": "Technical Director",
+    "description": "高标准的技术指导",
+    "persona_id": "jinghan",
+    "role_id": "technical_director",
+    "schema_id": "planner",
+    "llm_model": "gemini-2.5-pro",
+    "temperature": 0.3,
+    "accent_color": "#92C0D3FF",
+    "avatar_filename": "",
+    "enable_tts": false,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    }
+}

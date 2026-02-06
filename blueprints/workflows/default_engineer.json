@@ -1,0 +1,27 @@
+{
+    "workflow_id": "default_engineer",
+    "color": "#6A9FB5FF",
+    "display_name": "Default Engineering",
+    "description": "",
+    "context_prompt_id": "default_engineer",
+    "director_prompt_id": "default_engineer",
+    "default_active_agent_ids": [
+        "sensible_engineer",
+        "sensible_servant",
+        "planner",
+        "judge"
+    ],
+    "settings_template": {
+        "inject_timestamp": false, 
+        "memory": {
+            "max_context": 62,
+            "keep_context": 22,
+            "consolidation_threshold": 3,
+            "mode": "public_shared" 
+        },
+        "director": {
+            "invocation_interval": 0,
+            "model": "gpt-4.1-mini"
+        }
+    }
+}

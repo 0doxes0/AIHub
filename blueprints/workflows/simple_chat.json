@@ -1,0 +1,21 @@
+{
+    "workflow_id": "simple_chat",
+    "color": "#F68EFFFF",
+    "display_name": "Daily Chat",
+    "description": "Basic multi-character conversation",
+    "context_prompt_id": "simple_chat",
+    "director_prompt_id": "simple_chat",
+    "settings_template": {
+        "inject_timestamp": false, 
+        "memory": {
+            "max_context": 60,
+            "keep_context": 15,
+            "consolidation_threshold": 4,
+            "mode": "private_per_agent" 
+        },
+        "director": {
+            "invocation_interval": 10,
+            "model": "gpt-4.1-mini"
+        }
+    }
+}

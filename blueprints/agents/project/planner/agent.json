@@ -1,0 +1,20 @@
+{
+    "agent_id": "planner",
+    "display_name": "Planner",
+    "description": "规划师",
+    "persona_id": "sensible_servant",
+    "role_id": "planner",
+    "schema_id": "planner",
+    "llm_model": "gemini-2.5-pro",
+    "temperature": 0.3,
+    "accent_color": "#61D37AFF",
+    "avatar_filename": "",
+    "enable_tts": false,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    }
+}

@@ -1,0 +1,20 @@
+{
+    "agent_id": "kokoro",
+    "display_name": "Kokoro",
+    "description": "默认角色",
+    "persona_id": "kokoro",
+    "role_id": "roleplay",
+    "schema_id": "roleplay_output",
+    "llm_model": "gemini-3-flash",
+    "temperature": 0.5,
+    "accent_color": "#7EABE6FF",
+    "avatar_filename": "kokoro.png",
+    "enable_tts": true,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    }
+}

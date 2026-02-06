@@ -1,0 +1,29 @@
+# context.manifest - 定义项目核心上下文文件
+
+# 1. 顶层架构与启动器
+run.py
+main.py
+
+# 2. 核心业务逻辑
+src/conductor.py
+
+# 3. 后台服务 (Services)
+#src/services/stt_recorder_service.py
+#src/services/stt_whisper_service.py
+#src/services/tts_service.py
+src/services/hotkey_service.py
+
+# 4. 执行单元 (Executors)
+#src/executors/stt_executor.py
+#src/executors/gemini_executor.py
+#src/executors/llm_executor.py
+#src/executors/tts_executor.py
+
+# 5. 前端文件
+src/web/templates/index.html
+src/web/static/css/style.css
+src/web/static/js/app.js
+
+# 6. 杂项
+#src/utils/text_processing.py
+src/session_manager.py

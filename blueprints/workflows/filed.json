@@ -1,0 +1,23 @@
+{
+    "workflow_id": "filed",
+    "color": "#1B1B1BFF",
+    "display_name": "Filed",
+    "description": "A darken color to indicate a filed session",
+    "context_prompt_id": "default_engineer",
+    "director_prompt_id": "default_engineer",
+    "default_active_agent_ids": [
+    ],
+    "settings_template": {
+        "inject_timestamp": false, 
+        "memory": {
+            "max_context": 60,
+            "keep_context": 15,
+            "consolidation_threshold": 4,
+            "mode": "public_shared" 
+        },
+        "director": {
+            "invocation_interval": 0,
+            "model": "gpt-4.1-mini"
+        }
+    }
+}

@@ -1,0 +1,21 @@
+{
+    "workflow_id": "werewolves",
+    "color": "#A01515FF",
+    "display_name": "Gaming Mode",
+    "description": "Multiplayer gaming mode for playing games with AI agents as players.",
+    "context_prompt_id": "werewolves",
+    "director_prompt_id": "werewolves",
+    "settings_template": {
+        "inject_timestamp": false, 
+        "memory": {
+            "max_context": 60,
+            "keep_context": 15,
+            "consolidation_threshold": 4,
+            "mode": "private_per_agent" 
+        },
+        "director": {
+            "invocation_interval": 10,
+            "model": "gpt-4.1-mini"
+        }
+    }
+}

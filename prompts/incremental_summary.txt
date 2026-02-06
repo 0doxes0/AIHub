@@ -1,0 +1,33 @@
+### TASK: INCREMENTAL CONVERSATION SUMMARY ###
+
+You are performing a memory update. Your task is to write a concise incremental update for yourself based on the new dialogue chunk.
+Anything you think is worth remembering in the NEW DIALOGUE CHUNK should be put in you output, otherwise you WILL forget them.
+Don't repeat information already present in the PREVIOUS SUMMARY. You already have them. Focus on what is new.
+
+**PREVIOUS SUMMARY (JSON STRING):**
+{{previous_summary_json_string}}
+
+**NEW DIALOGUE CHUNK (JSON STRING):**
+{{new_dialogue_chunk_json_string}}
+
+***INSTRUCTIONS:***
+The content should be written in the language of the actual conversation to prevent alias
+Your output MUST be a JSON object enclosed in ```json ... ```, containing the new information presented in the NEW DIALOGUE CHUNK, structured as follows:
+```json
+{
+    "cognition": {
+        "analysis_of_fragments": "阅读并且分析在这些对话当中发生了什么, 其中什么是重要的和需要记住的",
+        "forget_gate": "Identify obsolete, irrelevant, or overly detailed information. 这些信息（如打招呼、已解决的误解）现在已经不重要，未来也不太会被提起，应该被遗忘。",
+        "retain_gate": "这些信息是核心，必须被保留/重组。(in between两个门的内容便是可以适当压缩的)"
+    },
+    "output": {
+        "version": "{{next_version}}",
+        "summary_type": "INCREMENTAL",
+        "short_summary": "Conclude and give a context on the updates in the dialogue chunk",
+        "key_points": [
+            "A list of summaries of the key events/ideas/exchanges/decisions, depending on the situation",
+            "..."
+        ]
+    }
+}
+```

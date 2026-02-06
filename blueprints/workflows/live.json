@@ -1,0 +1,21 @@
+{
+    "workflow_id": "live",
+    "color": "#A01515FF",
+    "display_name": "Live Mode",
+    "description": "Live mode makes AI react in unexpected and mood making ways",
+    "context_prompt_id": "live",
+    "director_prompt_id": "live",
+    "settings_template": {
+        "inject_timestamp": false, 
+        "memory": {
+            "max_context": 60,
+            "keep_context": 15,
+            "consolidation_threshold": 4,
+            "mode": "private_per_agent" 
+        },
+        "director": {
+            "invocation_interval": 10,
+            "model": "gpt-4.1-mini"
+        }
+    }
+}

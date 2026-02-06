@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+venv/
+*.egg-info/
+dist/
+build/
+
+# IDE / Editor specific
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Session & Persona Data (Generated content)
+sessions/
+personas/
+
+# Configuration (Local sensitive data)
+config.py
+
+# OS specific
+.DS_Store
+Thumbs.db
+/logs
+*.log
+scripts/research_embedding.py
+/scripts
+*.png

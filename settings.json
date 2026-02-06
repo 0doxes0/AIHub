@@ -1,0 +1,63 @@
+{
+    "global_llm_override": {
+        "enabled": true,
+        "model": "gemini-3-flash-preview",
+        "params": {
+            "thinking_level": "minimal",
+            "thinking_budget": 0,
+            "reasoning_effort": "low"
+        }
+    },
+    "director": {
+        "invocation_interval": 0,
+        "model": "Gemini-3-flash-preview"
+    },
+    "audio": {
+        "global_volume": 1,
+        "global_playback_rate": 1,
+        "synthesis_speeds": {
+            "zh": 1.15,
+            "en": 1.1,
+            "ja": 1.05
+        }
+    },
+    "external_project_roots": [
+        "E:\\KokoroAIHub"
+    ],
+    "user_preferences": {
+        "mru_agents": {
+            "roleplay": [
+                "kokoro",
+                "neuro",
+                "hyakuya",
+                "hanshan",
+                "sensible_servant",
+                "writer",
+                "nyanko",
+                "sensible_engineer",
+                "sayuki",
+                "planner",
+                "judge",
+                "executive_director",
+                "sensible_genimi"
+            ],
+            "project": [
+                "writer",
+                "sensible_servant",
+                "sensible_engineer",
+                "judge",
+                "kokoro",
+                "hanshan",
+                "neuro",
+                "planner",
+                "executive_director",
+                "technical_director",
+                "hyakuya",
+                "planer",
+                "sensible_genimi"
+            ]
+        }
+    },
+    "stt_model": "medium",
+    "tts_model": "kokoro"
+}

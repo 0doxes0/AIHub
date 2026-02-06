@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Assistant</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <script src="/static/js/marked.min.js"></script>
+    <script src="/static/js/dompurify.min.js"></script>
+    <link rel="stylesheet" href="/static/css/katex.min.css">
+    <script src="/static/js/katex.min.js"></script>
+    <script src="/static/js/auto-render.min.js"></script>
+    <!--
+    -->
+    <link rel="stylesheet" href="/static/css/atom-one-dark.min.css">
+    <script src="/static/js/highlight.min.js"></script>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+
+<body>
+
+    <div class="global-top-bar">
+        <div class="tabs">
+            <button class="tab-button active" data-target="chat-workspace" data-workspace="roleplay"
+                data-theme-color="#0A84FFFF">Chat</button>
+            <button class="tab-button" data-target="reader-workspace" data-workspace="reader"
+                data-theme-color="#40AC5BFF">Reader</button>
+            <button class="tab-button" data-target="project-workspace" data-workspace="project"
+                data-theme-color="#343D47FF">Project</button>
+        </div>
+        <div class="global-controls">
+            <button id="open-settings-panel-btn" title="Global Settings">
+                <img src="/static/icons/settings.png" alt="Settings" style="width: 20px; height: 20px;"
+                    onerror="this.style.display='none'; this.nextElementSibling.style.display='inline';">
+                <span style="display:none; font-size: 20px;">⚙️</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="app-container">
+        <!-- 左侧边栏: 始终包含会话列表的结构 -->
+        <div id="left-pane-slot" class="side-pane">
+            <!-- roleplay 模式的会话列表 -->
+            <div id="SessionListComponent" class="side-pane-component active">
+                <div class="pane-header">
+                    <h3>Sessions</h3>
+                    <button id="new-session-button">+</button>
+                </div>
+                <div class="pane-content">
+                    <ul id="session-list"></ul>
+                </div>
+            </div>
+            <!-- project 模式的文件浏览器 -->
+            <div id="ProjectNavigatorComponent" class="side-pane-component">
+                <div class="pane-header">
+                    <h3>Projects</h3>
+                    <button id="new-project-button" title="New Project">+</button>
+                </div>
+                <div id="project-navigator-tree" class="pane-content">
+                    <!-- 树状结构将由JS动态渲染到这里 -->
+                </div>
+            </div>
+        </div>
+
+        <!-- 拖拽手柄 -->
+        <div id="left-pane-resizer"></div>
+
+        <!-- 中间主工作区 -->
+        <div class="main-pane">
+            <div class="workspaces-container">
+                <!-- 聊天工作区 -->
+                <div id="chat-workspace" class="workspace active">
+                    <div id="chat-history" class="chat-history">
+                        <!-- Messages will be populated by JS -->
+                    </div>
+                    <button id="stop-generation-button">Stop Generating</button>
+                    <div class="input-area">
+                        <div id="attachment-rail" class="attachment-rail"></div>
+                        <div class="input-controls-top">
+                            <div id="stt-status-indicator"
+                                style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
+                                <div id="stt-status-dot"
+                                    style="width: 10px; height: 10px; border-radius: 50%; background-color: #8e8e93; transition: background-color 0.3s;">
+                                </div>
+                                <span id="stt-status-text">IDLE</span>
+                            </div>
+                            <!-- 上下文注入按钮 -->
+                            <button id="inject-context-btn" class="mini-icon-btn" title="Inject Context from Manifest">
+                                <span class="icon">CTX</span>
+                            </button>
+                            <!-- 总结并剪枝按钮 -->
+                            <button id="prune-context-btn" class="mini-icon-btn" title="Summarize & Prune Now">
+                                <span class="icon">PRN</span>
+                            </button>
+                            <!-- 清理上下文按钮 -->
+                            <button id="clear-context-btn" class="mini-icon-btn" title="Clear Context (New Start)">
+                                <span class="icon">CLR</span>
+                            </button>
+                            <div class="interaction-mode-control" style="display: flex; align-items: center; gap: 8px;">
+                                <label for="interaction-mode-toggle"
+                                    style="font-size: 12px; color: var(--text-secondary); cursor: pointer;">Chat
+                                    Mode</label>
+                                <label class="switch">
+                                    <input type="checkbox" id="interaction-mode-toggle">
+                                    <span class="slider round"></span>
+                                </label>
+                            </div>
+                            <div class="auto-reply-control" style="display: flex; align-items: center; gap: 8px;">
+                                <label for="auto-reply-toggle"
+                                    style="font-size: 12px; color: var(--text-secondary); cursor: pointer;">Auto
+                                    Reply</label>
+                                <label class="switch">
+                                    <input type="checkbox" id="auto-reply-toggle">
+                                    <span class="slider round"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <textarea id="input-box" placeholder="..."></textarea>
+                        <button id="cancel-edit-button">Cancel</button>
+                        <button id="stop-generation-button" title="Stop Generation" style="display: none;">
+                            <span style="font-size: 18px;">⏹</span>
+                        </button>
+                        <button id="send-button" title="Send">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                                <path
+                                    d="M3.105 3.105a.75.75 0 01.99 0L19.5 11.25a.75.75 0 010 1.5L4.095 16.895a.75.75 0 01-.99-1.06l2.965-5.93-2.965-5.93a.75.75 0 010-1.06z" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 阅读器工作区 -->
+                <div id="reader-workspace" class="workspace">
+                    <textarea id="reader-input-box" placeholder="将需要朗读的文本粘贴到此处..."></textarea>
+                    <div id="reader-display-area" class="reader-display"></div>
+
+                    <div class="reader-controls">
+                        <button id="reader-control-button" data-state="IDLE">朗读</button>
+                        <button id="reader-stop-button">停止</button>
+                    </div>
+                    <div id="reader-progress-container">
+                        <div id="reader-progress-bar"></div>
+                        <span id="reader-progress-text"></span>
+                    </div>
+                </div>
+
+                <!-- 工程工作区 -->
+                <div id="project-workspace" class="workspace">
+                    <div class="workspace-placeholder">
+                        <h2>Project Workspace</h2>
+                        <p>Select a session from the project navigator to begin.</p>
+                    </div>
+                    <!-- 重构后的编辑器视图 -->
+                    <div id="md-editor-view" class="md-editor-view">
+                        <div class="editor-tabs">
+                            <button class="editor-tab active" data-tab="summary">Summary</button>
+                            <button class="editor-tab" data-tab="manifest">Context Manifest</button>
+                        </div>
+                        <div class="md-editor-header">
+                            <h3 id="md-editor-title"></h3>
+                            <div class="md-editor-controls">
+                                <span id="md-save-status"></span>
+                                <button id="delete-manifest-button"
+                                    style="display: none; background-color: #c93c3c; color: white; border: 1px solid #a12f2f;">Delete
+                                    Manifest</button>
+                                <button id="save-summary-button">Save Now</button>
+                            </div>
+                        </div>
+                        <textarea id="md-editor-textarea" spellcheck="false"></textarea>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 右侧边栏: 始终包含设置组件的结构 -->
+        <div id="right-pane-slot" class="side-pane">
+            <div id="SessionSettingsComponent" class="side-pane-component">
+                <div class="pane-header">
+                    <h3>Session Settings</h3>
+                    <div id="background-task-indicator" style="display: none; font-size: 12px; color: #ff9500;">
+                        Summarizing...</div>
+                </div>
+                <div class="pane-content">
+                    <!-- 这个 div 现在是动态内容的容器 -->
+                    <div id="session-settings-container">
+                        <!-- JS 将会在这里动态生成表单 -->
+                        <!-- 这是一个占位符，它将被 renderSessionSettings 函数填充 -->
+                    </div>
+                    <hr>
+                    <button type="button" id="delete-session-button">Delete This Session</button>
+                    <button id="restart-button">Restart Backend</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="global-settings-panel" class="global-settings-overlay">
+        <div class="panel-header">
+            <h3>Global Settings</h3>
+            <button id="close-settings-panel-btn">&times;</button>
+        </div>
+        <div class="panel-content">
+            <div class="settings-group">
+                <h4 class="settings-group-title">服务开关 (Services Control)</h4>
+                <div class="setting-item">
+                    <label for="panel-stt-model-select">STT Model (Whisper)</label>
+                    <select id="panel-stt-model-select" class="settings-select" data-path="stt_model">
+                        <option value="None">None (Disabled)</option>
+                        <option value="tiny">tiny (Fastest)</option>
+                        <option value="base">base</option>
+                        <option value="small">small</option>
+                        <option value="medium">medium</option>
+                        <option value="large-v3">large-v3</option>
+                    </select>
+                </div>
+                <div class="setting-item">
+                    <label for="panel-tts-model-select">TTS Service</label>
+                    <select id="panel-tts-model-select" class="settings-select" data-path="tts_model">
+                        <option value="None">None (Disabled)</option>
+                        <option value="kokoro">Kokoro</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="settings-group">
+                <h4 class="settings-group-title">对话模式 (Dialogue Mode)</h4>
+
+
+                <!-- 全局模型覆盖 -->
+                <div class="setting-item">
+                    <div
+                        style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                        <label for="panel-global-model-override-toggle"
+                            style="margin-bottom: 0; cursor: pointer;">Global Model Override</label>
+                        <label class="switch">
+                            <input type="checkbox" id="panel-global-model-override-toggle">
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <label for="panel-global-model-select">Model</label>
+                    <select id="panel-global-model-select" class="settings-select">
+                        <!-- Options will be populated by JS -->
+                    </select>
+                </div>
+            </div>
+            <div class="setting-item">
+                <button id="manage-external-projects-btn" class="add-agent-button" style="border-style: solid;">Manage
+                    External Projects...</button>
+            </div>
+            </p>
+            <hr>
+            <p>
+            <div class="settings-group">
+                <h4 class="settings-group-title">音频 (Audio)</h4>
+
+                <!-- 音量 -->
+                <div class="setting-item">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <label for="panel-audio-volume-slider" style="margin: 0;">Volume</label>
+                        <span id="panel-audio-volume-value"></span>
+                    </div>
+                    <input type="range" min="0" max="2" step="0.01" id="panel-audio-volume-slider"
+                        class="settings-slider">
+                </div>
+
+                <!-- 播放速率 -->
+                <div class="setting-item">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <label for="panel-audio-playback-rate-slider" style="margin: 0;">Playback Rate (全局播放速率)</label>
+                        <span id="panel-audio-playback-rate-value"></span>
+                    </div>
+                    <input type="range" min="0.5" max="2" step="0.01" id="panel-audio-playback-rate-slider"
+                        class="settings-slider">
+                </div>
+
+                <!-- 合成语速 -->
+                <div class="setting-item">
+                    <label>Synthesis Speed (分语言合成语速)</label>
+                    <div class="language-specific-setting">
+                        <span>中文 (zh)</span>
+                        <input type="range" min="0.5" max="1.5" step="0.01" data-lang="zh"
+                            class="synthesis-speed-slider settings-slider">
+                        <span class="synthesis-speed-value"></span>
+                    </div>
+                    <div class="language-specific-setting">
+                        <span>English (en)</span>
+                        <input type="range" min="0.5" max="1.5" step="0.01" data-lang="en"
+                            class="synthesis-speed-slider settings-slider">
+                        <span class="synthesis-speed-value"></span>
+                    </div>
+                    <div class="language-specific-setting">
+                        <span>日本語 (ja)</span>
+                        <input type="range" min="0.5" max="1.5" step="0.01" data-lang="ja"
+                            class="synthesis-speed-slider settings-slider">
+                        <span class="synthesis-speed-value"></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 声线混合 (简化为文本输入) -->
+            <div class="setting-item">
+                <label>Voice Mix</label>
+                <div class="language-specific-setting">
+                    <label for="voice-mix-zh">中文 (zh)</label>
+                    <input type="text" id="voice-mix-zh" data-lang="zh" class="voice-mix-input">
+                </div>
+                <div class="language-specific-setting">
+                    <label for="voice-mix-en">English (en)</label>
+                    <input type="text" id="voice-mix-en" data-lang="en" class="voice-mix-input">
+                </div>
+                <div class="language-specific-setting">
+                    <label for="voice-mix-ja">日本語 (ja)</label>
+                    <input type="text" id="voice-mix-ja" data-lang="ja" class="voice-mix-input">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 消息的右键菜单 -->
+    <div id="message-context-menu">
+        <ul>
+            <li id="context-menu-copy-all">Copy Message</li>
+            <li class="separator"></li>
+            <li id="context-menu-pin">Pin Message</li>
+            <li id="context-menu-edit">Edit Message</li>
+            <li id="context-menu-read-aloud">Read Aloud</li>
+            <li class="separator"></li>
+            <li id="context-menu-delete">Delete Message</li>
+        </ul>
+    </div>
+
+    <!-- Project 导航器的右键菜单 -->
+    <div id="project-navigator-context-menu">
+        <ul>
+            <li id="context-menu-new-folder">New Folder...</li>
+            <li id="context-menu-new-session">New Session</li>
+            <li id="context-menu-rename-node">Rename...</li>
+            <li class="separator"></li>
+            <li id="context-menu-delete-node">Delete</li>
+        </ul>
+    </div>
+
+    <!-- Roleplay 会话列表的右键菜单 -->
+    <div id="session-context-menu">
+        <ul>
+            <li id="context-menu-rename-session">Rename...</li>
+            <li class="separator"></li>
+            <li id="context-menu-delete-session">Delete</li>
+        </ul>
+    </div>
+
+    <div id="toast-container"></div>
+    <audio id="notification-sound" src="/static/audio/stt_finished.wav" preload="auto"></audio>
+    <audio id="error-sound" src="/static/audio/error.wav" preload="auto"></audio>
+    <audio id="llm_response_sound" src="/static/audio/llm_response.ogg" preload="auto"></audio>
+
+    <div id="workflow-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content">
+            <div class="modal-header">
+                <h3>Create New Session</h3>
+                <button id="close-workflow-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p>Select a workflow to start your new session.</p>
+                <div id="workflow-selection-list" class="workflow-selection-list">
+                    <!-- Workflow items will be populated by JS -->
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="confirm-workflow-selection-btn" class="modal-button-primary" disabled>Create</button>
+            </div>
+        </div>
+    </div>
+
+
+    <div id="add-agent-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content">
+            <div class="modal-header">
+                <h3>Add Agent to Session</h3>
+                <button id="close-add-agent-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p>Select an agent to add.</p>
+                <div id="agent-selection-list" class="workflow-selection-list">
+                    <!-- Agent items will be populated by JS -->
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="confirm-agent-selection-btn" class="modal-button-primary" disabled>Add</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="external-projects-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content">
+            <div class="modal-header">
+                <h3>Manage External Projects</h3>
+                <button id="close-external-projects-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p>Add or remove folders to be scanned by the Project workspace.</p>
+                <div id="external-projects-list" class="workflow-selection-list" style="gap: 12px;">
+                    <!-- Paths will be populated by JS -->
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="add-external-project-btn" class="modal-button-primary">Add New Folder...</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Random Speaker Settings Modal -->
+    <div id="random-settings-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content">
+            <div class="modal-header">
+                <h3>Random Speaker Settings</h3>
+                <button id="close-random-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="setting-item">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <label style="margin-bottom: 0;">Decay Factor (D)</label>
+                        <span id="random-decay-value">1.0</span>
+                    </div>
+                    <input type="range" min="0" max="1" step="0.1" value="1.0" class="settings-slider" id="random-decay-slider">
+                </div>
+                <hr>
+                <label style="display: block; margin-bottom: 12px; font-weight: bold;">Base Weights & Probability</label>
+                <div id="random-agent-weights-container" class="workflow-selection-list">
+                    <!-- 动态渲染每个角色的基础权重调节 -->
+                </div>
+            </div>
+            <div class="modal-footer">
+                <p style="font-size: 11px; color: var(--text-secondary); text-align: left; margin-bottom: 12px;">
+                    Base Weight 为 0 的角色将不会被随机选中。
+                </p>
+            </div>
+        </div>
+    </div>
+
+
+    <script src="/static/js/app.js"></script>
+</body>
+
+</html>

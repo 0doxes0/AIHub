@@ -1,0 +1,53 @@
+# --- 核心调度与 Web 基础设施 (main.py, conductor.py) ---
+gevent==25.9.1
+greenlet==3.3.0
+flask==3.1.2
+flask-socketio==5.5.1
+python-socketio==5.15.0
+python-engineio==4.12.3
+zerorpc==0.6.3
+pyzmq==27.1.0
+
+# --- 系统工具与文件处理 (run.py, session_manager.py) ---
+watchdog==6.0.0
+send2trash==1.8.3
+python-frontmatter==1.1.0
+pyperclip==1.11.0
+psutil==7.1.3
+pyyaml==6.0.3
+requests==2.32.5
+
+# --- AI 框架与执行器 (config.py, executors) ---
+realtimetts==0.5.7
+realtimestt==0.3.104
+openai==1.97.0
+google-genai==1.56.0
+
+# --- Kokoro 引擎及其多语言支持 ---
+kokoro==0.9.4
+misaki==0.9.4
+# 中文支持
+pypinyin==0.54.0
+ordered-set==4.1.0
+jieba==0.42.1
+cn2an==0.5.23
+# OPTIONAL JAPANESE SUPPORT (You will need to install C++ building tool for pyopenjtalk)
+#fugashi==1.4.0
+#jaconv==0.4.0
+#mojimoji==0.0.13
+#pyopenjtalk==0.4.1
+
+# --- 音频处理底层库 ---
+stream2sentence==0.3.1
+pyaudio==0.2.14
+pydub==0.25.1
+pyrubberband==0.4.0
+resampy==0.4.3
+librosa==0.11.0
+soundfile==0.13.1
+scipy
+
+# --- 基础数学库 (基于你主电脑的验证版本) ---
+numpy==2.3.1
+
+

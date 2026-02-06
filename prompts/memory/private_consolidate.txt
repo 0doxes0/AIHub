@@ -1,0 +1,29 @@
+### TASK: CONSOLIDATION OF SESSION SUMMARY ###
+
+You are performing a memory consolidation. You have been creating incremental updates. Now the summary has become fragmented.
+* Think of it not as a in-context summary but as explaining this conversation to a someone new (as you will technically be someone new without these history). Make this conversation easier for them to digest and intake and get all the information necessary with your explanation. *
+Your task is to CONSOLIDATE all previous information into a single, clean, and coherent new major version. You won't be seeing you old summaries again and your output will be the new and only source of truth for your future references, so make sure you take down everything important and avoid any hallucination.
+
+**FRAGMENTED SUMMARY (JSON STRING):**
+{{full_fragmented_summary_json_string}}
+
+**INSTRUCTIONS:**
+The new summary should be comprehensive. The content should be written in the language of your previous summaries to retain important meanings.
+Your output MUST be a JSON object enclosed in ```json ... ``` conform to the following schema:
+```json
+{
+    "cognition": {
+        "synthesis_of_fragments": " Parse and synthesize all information, 建立对所有旧碎片的综合理解",
+        "forget_gate": "Identify obsolete, irrelevant, or overly detailed information. 这些信息（如打招呼、已解决的误解）现在已经不重要，未来也不太会被提起，应该被遗忘。",
+        "retain_gate": "这些信息是核心，必须被保留和重组。(in between两个门的内容便是可以适当压缩的)"
+    },
+    "output": {
+        "version": "{{new_major_version}}",
+        "summary_type": "CONSOLIDATED",
+        "short_summary": "Consolidated conclusion, should give a general outline/context of what happened",
+        "key_points": [
+            "A list of summaries of the key events/ideas/exchanges/decisions, add important detail/rationale/explanation depending on the situation",
+            "key_points in the previous versions should be rearraged and restructured for better understanding. You may use auxiliary format/structure as appropriate, as long as you don't break the json."
+        ]
+    }
+}

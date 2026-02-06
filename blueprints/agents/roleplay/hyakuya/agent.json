@@ -1,0 +1,20 @@
+{
+    "agent_id": "hyakuya",
+    "display_name": "百亚",
+    "description": "一个冷淡、聪慧，沉浸在自己事业中的前起义领袖转世。",
+    "persona_id": "hyakuya",
+    "role_id": "roleplay",
+    "schema_id": "roleplay_output",
+    "llm_model": "claude-haiku-4.5",
+    "temperature": 0.5,
+    "accent_color": "#CE5F0FFF",
+    "avatar_filename": "hyakuya.png",
+    "enable_tts": true,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    }
+}
