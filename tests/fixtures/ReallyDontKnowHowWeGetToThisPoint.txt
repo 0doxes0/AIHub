@@ -1,0 +1,51 @@
+                                                                            ----INPUT----
+armored_train flag 已设。继续推进：直接抽 `ukraine_01` → 选选项 1 → 观察是否触发崩溃。
+
+<**METADATA**>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "bash",
+            "args": {
+                "command": "cd Tools/CardConsole && ./game.sh card ukraine_01",
+                "timeout": 15
+            }
+        }
+    ]
+}
+```
+<</METADATA**>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "bash",
+            "args": {
+                "command": "cd Tools/CardConsole && ./game.sh card ukraine_01",
+                "timeout": 15
+            }
+        }
+    ]
+}
+                                                                            ----speech_content----
+armored_train flag 已设。继续推进：直接抽 `ukraine_01` → 选选项 1 → 观察是否触发崩溃。
+
+                                                                            ----raw_minus_cognition----
+armored_train flag 已设。继续推进：直接抽 `ukraine_01` → 选选项 1 → 观察是否触发崩溃。
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "bash",
+            "args": {
+                "command": "cd Tools/CardConsole && ./game.sh card ukraine_01",
+                "timeout": 15
+            }
+        }
+    ]
+}
+```
+<<</METADATA>>>

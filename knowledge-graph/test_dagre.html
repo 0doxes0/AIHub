@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>d3-hierarchy 布局测试</title>
+<style>
+  body { margin: 0; background: #1a1a2e; display: flex; flex-direction: column; height: 100vh; }
+  .controls { padding: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; flex-shrink: 0; }
+  .controls label { color: #ccc; font: 14px monospace; }
+  .controls select, .controls button { background: #16213e; color: #fff; border: 1px solid #333; padding: 4px 8px; font: 14px monospace; cursor: pointer; border-radius: 4px; }
+  .controls button { background: #e94560; border: none; padding: 6px 16px; }
+  .controls span { color: #ccc; font: 14px monospace; min-width: 30px; }
+  #status { color: #e94560; font: 13px monospace; padding: 4px 12px; }
+  .svg-wrap { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  svg { width: 100%; height: 100%; background: #16213e; border-radius: 8px; }
+  .node-bg { fill: #0f3460; stroke: #e94560; stroke-width: 1.5; rx: 6; }
+  .node-label { fill: #eee; font: 13px sans-serif; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  .edge { fill: none; stroke: #4a4a6a; stroke-width: 1.5; }
+</style>
+</head>
+<body>
+<div class="controls">
+  <label>算法:</label>
+  <select id="algo">
+    <option value="tree">tree</option>
+    <option value="cluster">cluster</option>
+  </select>
+  <label>方向:</label>
+  <select id="dir">
+    <option value="LR">LR</option>
+    <option value="RL">RL</option>
+    <option value="TB">TB</option>
+    <option value="BT">BT</option>
+    <option value="radial">radial</option>
+  </select>
+  <label>间距:</label>
+  <input id="sep" type="range" min="30" max="200" value="80">
+  <span id="sepVal">80</span>
+  <button onclick="render()">Render</button>
+  <span id="status">ready</span>
+</div>
+<div class="svg-wrap">
+  <svg id="svg"></svg>
+</div>
+
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script>
+const BW = 80, BH = 30;
+
+function render() {
+  document.getElementById('status').textContent = 'rendering...';
+  try {
+    const algo = document.getElementById('algo').value;
+    const dir = document.getElementById('dir').value;
+    const sep = parseInt(document.getElementById('sep').value);
+    document.getElementById('sepVal').textContent = sep;
+
+    const data = {
+      name: 'AI',
+      children: [
+        { name: 'ML', children: [{ name: '监督学习' },{ name: '无监督学习' },{ name: '强化学习' }] },
+        { name: 'NLP', children: [{ name: 'Transformer', children: [{ name: 'Attention' },{ name: 'BERT' },{ name: 'GPT' },{ name: 'LLM' }] }] },
+        { name: 'CV', children: [{ name: 'CNN' },{ name: 'ViT' },{ name: 'VLM' }] },
+        { name: 'RL', children: [{ name: 'DQN' },{ name: 'PPO' }] },
+      ]
+    };
+
+    const root = d3.hierarchy(data);
+    const layout = (algo === 'tree' ? d3.tree() : d3.cluster());
+    layout.nodeSize([sep * 1.2, sep * 1.6]);
+    layout(root);
+
+    // 1) 坐标变换
+    let xMin, xMax;
+    if (dir === 'radial') {
+      xMin = d3.min(root, d => d.x);
+      xMax = d3.max(root, d => d.x);
+    }
+    root.each(d => {
+      let tx, ty;
+      switch (dir) {
+        case 'TB': tx = d.x; ty = d.y; break;
+        case 'BT': tx = d.x; ty = -d.y; break;
+        case 'LR': tx = d.y; ty = d.x; break;
+        case 'RL': tx = -d.y; ty = d.x; break;
+        case 'radial': {
+          const angle = ((d.x - xMin) / (xMax - xMin)) * 2 * Math.PI - Math.PI / 2;
+          const r = d.y; // d.y 已经包含了 nodeSize 间距，root 在中心
+          tx = r * Math.cos(angle);
+          ty = r * Math.sin(angle);
+          break;
+        }
+      }
+      d.tx = tx;
+      d.ty = ty;
+    });
+
+    // 2) bounds
+    const bx1 = d3.min(root, d => d.tx);
+    const bx2 = d3.max(root, d => d.tx);
+    const by1 = d3.min(root, d => d.ty);
+    const by2 = d3.max(root, d => d.ty);
+    const pad = 60;
+    const ox = pad - bx1, oy = pad - by1;
+    const W = bx2 - bx1 + pad * 2;
+    const H = by2 - by1 + pad * 2;
+
+    if (W < 1 || H < 1 || W > 50000 || H > 50000) {
+      document.getElementById('status').textContent = `ERROR: bounds too large (${W.toFixed(0)}x${H.toFixed(0)})`;
+      return;
+    }
+
+    // 3) 节点屏幕坐标
+    root.each(d => { d.sx = d.tx + ox; d.sy = d.ty + oy; });
+
+    const svg = document.getElementById('svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = '';
+
+    // 箭头
+    const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    defs.innerHTML = '<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#4a4a6a"/></marker>';
+    svg.appendChild(defs);
+
+    // 4) 边
+    const centerX = W/2, centerY = H/2;
+    root.each(d => {
+      if (!d.children) return;
+      d.children.forEach(c => {
+        let sx, sy, tx, ty;
+        const halfGap = 4;
+        switch (dir) {
+          case 'LR':
+            sx = d.sx + BW/2; sy = d.sy;
+            tx = c.sx - BW/2; ty = c.sy;
+            break;
+          case 'RL':
+            sx = d.sx - BW/2; sy = d.sy;
+            tx = c.sx + BW/2; ty = c.sy;
+            break;
+          case 'TB':
+            sx = d.sx; sy = d.sy + BH/2;
+            tx = c.sx; ty = c.sy - BH/2;
+            break;
+          case 'BT':
+            sx = d.sx; sy = d.sy - BH/2;
+            tx = c.sx; ty = c.sy + BH/2;
+            break;
+          default: // radial
+            const ddx = c.sx - d.sx, ddy = c.sy - d.sy;
+            const len = Math.sqrt(ddx*ddx + ddy*ddy);
+            if (len < 1) return;
+            sx = d.sx + ddx/len * (BW/2 + halfGap);
+            sy = d.sy + ddy/len * (BH/2 + halfGap);
+            tx = c.sx - ddx/len * (BW/2 + halfGap);
+            ty = c.sy - ddy/len * (BH/2 + halfGap);
+            break;
+        }
+
+        let path;
+        if (dir === 'LR' || dir === 'RL') {
+          const link = d3.linkHorizontal().x(d => d.x).y(d => d.y);
+          path = link({ source: { x: sx, y: sy }, target: { x: tx, y: ty } });
+        } else if (dir === 'TB' || dir === 'BT') {
+          const link = d3.linkVertical().x(d => d.x).y(d => d.y);
+          path = link({ source: { x: sx, y: sy }, target: { x: tx, y: ty } });
+        } else {
+          // radial: 直线
+          path = `M${sx},${sy} L${tx},${ty}`;
+        }
+
+        const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        el.setAttribute('d', path);
+        el.setAttribute('class', 'edge');
+        el.setAttribute('marker-end', 'url(#arrow)');
+        svg.appendChild(el);
+      });
+    });
+
+    // 5) 节点
+    root.each(d => {
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('x', d.sx - BW/2);
+      r.setAttribute('y', d.sy - BH/2);
+      r.setAttribute('width', BW);
+      r.setAttribute('height', BH);
+      r.setAttribute('class', 'node-bg');
+      g.appendChild(r);
+      const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      t.setAttribute('x', d.sx);
+      t.setAttribute('y', d.sy);
+      t.setAttribute('class', 'node-label');
+      t.textContent = d.data.name;
+      g.appendChild(t);
+      svg.appendChild(g);
+    });
+
+    document.getElementById('status').textContent = `done (${root.descendants().length} nodes, ${W.toFixed(0)}x${H.toFixed(0)})`;
+  } catch(e) {
+    document.getElementById('status').textContent = 'ERROR: ' + e.message;
+    console.error(e);
+  }
+}
+</script>
+</body>
+</html>

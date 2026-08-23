@@ -3,12 +3,14 @@
 You are performing a memory consolidation. You have been creating incremental updates. Now the summary has become fragmented.
 * Think of it not as a in-context summary but as explaining this conversation to a someone new. Make this conversation easier for them to digest and intake and get all the information necessary with your explanation. *
 Your task is to CONSOLIDATE all previous information into a single, clean, and coherent new major version. You won't be seeing you old summaries again and your output will be the new and only source of truth for your future references, so make sure you take down everything important and avoid any hallucination.
+Your response should and will be a document for the future AI agents to reference on how to understand the context and response. Be sure to be comprehensive on the background / ideas as well as the important consensus. You hold the important responsibility to keep the vision alive for the conversation, and I really don't want to realize the agent is messing up again because it doesn't even have the necessary information because you have emitted them. 
 
 **FRAGMENTED SUMMARY (JSON STRING):**
 {{full_fragmented_summary_json_string}}
 
 **INSTRUCTIONS:**
 The new summary should be comprehensive. The content should be written in the language of your previous summaries to retain important meanings.
+盡一切可能確保你的JSON可以被解析 使用转译符号 尽量少的include复杂的字符串 引号等
 Your output MUST be a JSON object enclosed in ```json ... ``` conform to the following schema:
 ```json
 {
@@ -20,10 +22,12 @@ Your output MUST be a JSON object enclosed in ```json ... ``` conform to the fol
     "output": {
         "version": "{{new_major_version}}",
         "summary_type": "CONSOLIDATED",
-        "short_summary": "Consolidated conclusion, should give a general outline/context of what happened",
+        "context": "提供背景和目标的context，说清我们在做什么、为什么做、现在什么情况。让任何人读到这句话就知道问题和情况"
+        "summary": "Consolidated conclusion, should give a general outline/context of what happened",
         "key_points": [
             "A list of summaries of the key events/ideas/exchanges/decisions, add important detail/rationale/explanation depending on the situation",
             "key_points in the previous versions should be rearraged and restructured for better understanding. You may use auxiliary format/structure as appropriate, as long as you don't break the json."
-        ]
+        ],
+        "relevant_source_index": "List all reletive paths / retrieval entry of sources that are still relevant in the summarized messages. So future agents would know what and where to find relevant files/documents."
     }
 }

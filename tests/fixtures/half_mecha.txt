@@ -1,0 +1,36 @@
+                                                                            ----INPUT----
+:::METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "bash",
+            "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1"}
+        }
+    ]
+}
+```
+<<</METADATA>>>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "bash",
+            "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1"}
+        }
+    ]
+}
+                                                                            ----speech_content----
+                                                                            ----raw_minus_cognition----
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "bash",
+            "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1"}
+        }
+    ]
+}
+```
+<<</METADATA>>>

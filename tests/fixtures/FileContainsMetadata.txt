@@ -1,0 +1,682 @@
+                                                                                                                            ----INPUT----
+测试风格确认：pytest + 数据驱动（ERROR_BOOK 模式）。现在写测试集，定义重构后的预期行为。
+
+测试分两组：
+1. **Parser 新字段**：`parse_envelope_response()` 返回 `raw_minus_cognition`（原文减 COGNITION，保留 METADATA）
+2. **Finalizer 决策**：`finalize_response()` 根据 parsed data 产出 llm_context/chat_history/tool_calls 的完整决策
+
+:::FILE
+**响应解析与存储决策的测试集 — 定义重构后的预期行为**
+# path
+"tests/test_response_finalizer.py"
+# code
+```python
+"""
+测试集：响应解析 (parse) + 存储决策 (finalize) 的统一行为定义。
+
+重构目标：
+- Parser 纯提取，不销毁原始文本。新增 raw_minus_cognition 字段。
+- Finalizer 拥有所有存储/分发策略，一次性决定 llm_context / chat_history / tool_calls。
+- llm_context 存 raw_minus_cognition（含 METADATA 原文），chat_history 存 speech。
+
+这些测试在实现之前编写，定义目标接口。实现后应全部通过。
+"""
+import pytest
+
+
+# ═══════════════════════════════════════════════════════════
+# Part 1: Parser — raw_minus_cognition 字段
+# ═══════════════════════════════════════════════════════════
+
+# 待实现：from src.response_processor import parse_envelope_response
+# 当前 parser 是 Conductor._parse_llm_output 的方法，重构后应提取为独立函数。
+# 接口定义：parse_envelope_response(raw_response: str) -> dict
+# 返回值：{
+#     "cognition_content": str | None,
+#     "metadata_json": dict | None,
+#     "speech_content": str | None,
+#     "raw_minus_cognition": str,  ← 新字段：原文减去 COGNITION 块，其余不动
+#     "parsing_method": str,
+#     "duplicate_metadata": bool,
+# }
+
+
+class TestParserRawMinusCognition:
+    """raw_minus_cognition = 原始响应减去 COGNITION 块，METADATA 和 SPEECH 标签保留。"""
+
+    def test_cognition_stripped_metadata_preserved(self):
+        """COGNITION 被剥离，METADATA 原文保留在 raw_minus_cognition 中。"""
+        raw = (
+            "<<<COGNITION>>>\nI'm thinking...\n<<</COGNITION>>>\n\n"
+            "<<<SPEECH>>>\nHello user\n<<</SPEECH>>>\n\n"
+            "<<<METADATA>>>\n```json\n{\"tool_calls\": []}\n```\n<<</METADATA>>>"
+        )
+        result = parse_envelope_response(raw)
+
+        # COGNITION 内容被提取
+        assert result["cognition_content"] == "I'm thinking..."
+        # METADATA JSON 被提取
+        assert result["metadata_json"] == {"tool_calls": []}
+        # SPEECH 被提取
+        assert result["speech_content"] == "Hello user"
+        # raw_minus_cognition 不含 COGNITION，但含 SPEECH 和 METADATA 原文
+        assert "COGNITION" not in result["raw_minus_cognition"]
+        assert "thinking" not in result["raw_minus_cognition"]
+        assert "<<<METADATA>>>" in result["raw_minus_cognition"]
+        assert "Hello user" in result["raw_minus_cognition"]
+
+    def test_no_cognition_raw_unchanged(self):
+        """无 COGNITION 时，raw_minus_cognition = 原始响应（不做任何修改）。"""
+        raw = "<<<SPEECH>>>\nHi\n<<</SPEECH>>>\n\n<<<METADATA>>>\n{}\n<<</METADATA>>>"
+        result = parse_envelope_response(raw)
+
+        assert result["cognition_content"] is None
+        assert result["raw_minus_cognition"] == raw
+
+    def test_pure_metadata_no_speech(self):
+        """纯 METADATA 无 SPEECH：raw_minus_cognition 保留 METADATA 原文。"""
+        raw = "<<<METADATA>>>\n```json\n{\"tool_calls\": [{\"tool\": \"bash\"}]}\n```\n<<</METADATA>>>"
+        result = parse_envelope_response(raw)
+
+        assert result["speech_content"] is None or result["speech_content"].strip() == ""
+        assert result["metadata_json"]["tool_calls"][0]["tool"] == "bash"
+        assert "<<<METADATA>>>" in result["raw_minus_cognition"]
+
+    def test_plaintext_fallback(self):
+        """无信封标签时走 plaintext 路径，raw_minus_cognition = 原文。"""
+        raw = "Just a plain response without any envelopes."
+        result = parse_envelope_response(raw)
+
+        assert result["parsing_method"] == "plaintext_fallback"
+        assert result["speech_content"] == raw
+        assert result["raw_minus_cognition"] == raw
+
+    def test_single_bracket_style(self):
+        """单尖括号风格（弱模型）也能正确剥离 COGNITION。"""
+        raw = "<COGNITION>\nthinking\n</COGNITION>\n\nHello world"
+        result = parse_envelope_response(raw)
+
+        assert result["cognition_content"] == "thinking"
+        assert "COGNITION" not in result["raw_minus_cognition"]
+        assert "Hello world" in result["raw_minus_cognition"]
+
+    def test_model_hallucinated_prefix_preserved_in_raw(self):
+        """模型幻觉出的 [Name](ID: X): 前缀保留在 raw_minus_cognition 中（不替模型修正错误）。"""
+        raw = "[Engineer](ID: 5): Hello\n\n<<<METADATA>>>\n{}\n<<</METADATA>>>"
+        result = parse_envelope_response(raw)
+
+        # raw_minus_cognition 保留模型的错误前缀
+        assert "[Engineer](ID: 5):" in result["raw_minus_cognition"]
+        # 但 speech_content 中前缀被 strip（供 UI 使用）
+        assert result["speech_content"] is not None
+        assert not result["speech_content"].startswith("[Engineer]")
+
+
+# ═══════════════════════════════════════════════════════════
+# Part 2: Finalizer — 存储决策
+# ═══════════════════════════════════════════════════════════
+
+# 待实现：from src.response_processor import finalize_response
+# 接口定义：finalize_response(parsed_data: dict, agent_display_name: str,
+#                              message_index_id: int, session_id: str,
+#                              duplicate_metadata: bool = False) -> dict
+# 返回值：{
+#     "llm_context_entry": dict,      # {"role": "assistant", "name": ..., "content": ..., "index_id": ..., "timestamp": ...}
+#     "chat_history_entry": dict,     # {"role": "assistant", "content": ..., "agent_id": ..., "index_id": ..., ...}
+#     "pending_tool_calls": list | None,
+#     "system_messages": list[dict],  # 需要注入 llm_context 的 System Messages
+# }
+
+
+class TestFinalizerStorageDecisions:
+    """Finalizer 一次性决定 llm_context 和 chat_history 的内容。"""
+
+    def _make_parsed(self, speech=None, metadata=None, raw_minus_cognition="", method="envelope"):
+        return {
+            "cognition_content": None,
+            "metadata_json": metadata,
+            "speech_content": speech,
+            "raw_minus_cognition": raw_minus_cognition,
+            "parsing_method": method,
+            "duplicate_metadata": False,
+        }
+
+    def test_speech_plus_tool_calls(self):
+        """有 speech + 有 tool_calls：llm_context 含 METADATA 原文，chat_history 只有 speech。"""
+        raw_meta = '<<<METADATA>>>\n```json\n{"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]}\n```\n<<</METADATA>>>'
+        parsed = self._make_parsed(
+            speech="Let me check the files.",
+            metadata={"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]},
+            raw_minus_cognition=f"Let me check the files.\n\n{raw_meta}",
+        )
+
+        result = finalize_response(parsed, "Engineer", 42, "sess_001")
+
+        # llm_context: 含 METADATA 原文（模型下一轮能看到自己的 tool_calls）
+        llm_content = result["llm_context_entry"]["content"]
+        assert "Let me check the files." in llm_content
+        assert "<<<METADATA>>>" in llm_content
+        assert "bash" in llm_content
+
+        # chat_history: 只有 speech（用户不需要看 JSON）
+        chat_content = result["chat_history_entry"]["content"]
+        assert chat_content == "Let me check the files."
+        assert "METADATA" not in chat_content
+
+        # tool_calls 被提取
+        assert result["pending_tool_calls"] is not None
+        assert result["pending_tool_calls"][0]["tool"] == "bash"
+
+    def test_pure_metadata_no_speech(self):
+        """纯 METADATA 无 speech：llm_context 有内容，chat_history 为空占位。"""
+        raw_meta = '<<<METADATA>>>\n```json\n{"tool_calls": [{"tool": "read_file"}]}\n```\n<<</METADATA>>>'
+        parsed = self._make_parsed(
+            speech=None,
+            metadata={"tool_calls": [{"tool": "read_file"}]},
+            raw_minus_cognition=raw_meta,
+        )
+
+        result = finalize_response(parsed, "Engineer", 43, "sess_001")
+
+        # llm_context: METADATA 原文
+        llm_content = result["llm_context_entry"]["content"]
+        assert "<<<METADATA>>>" in llm_content
+
+        # chat_history: 空 content（占位，保持 index 对齐）
+        assert result["chat_history_entry"]["content"] == ""
+
+        # tool_calls 被提取
+        assert result["pending_tool_calls"] is not None
+
+    def test_speech_only_no_metadata(self):
+        """纯 speech 无 METADATA：两边内容一致（除格式前缀）。"""
+        parsed = self._make_parsed(
+            speech="Hello, how are you?",
+            metadata=None,
+            raw_minus_cognition="Hello, how are you?",
+        )
+
+        result = finalize_response(parsed, "Kokoro", 44, "sess_001")
+
+        llm_content = result["llm_context_entry"]["content"]
+        chat_content = result["chat_history_entry"]["content"]
+
+        assert "Hello, how are you?" in llm_content
+        assert chat_content == "Hello, how are you?"
+        assert result["pending_tool_calls"] is None
+
+    def test_metadata_without_tool_calls(self):
+        """METADATA 存在但无 tool_calls（如 send_notes）：llm_context 仍保留 METADATA 原文。"""
+        raw_meta = '<<<METADATA>>>\n```json\n{"send_notes": [{"to": "User", "instruction": "remember this"}]}\n```\n<<</METADATA>>>'
+        parsed = self._make_parsed(
+            speech="Noted.",
+            metadata={"send_notes": [{"to": "User", "instruction": "remember this"}]},
+            raw_minus_cognition=f"Noted.\n\n{raw_meta}",
+        )
+
+        result = finalize_response(parsed, "Engineer", 45, "sess_001")
+
+        # llm_context 保留 METADATA（模型看到自己写的 notes 指令）
+        assert "<<<METADATA>>>" in result["llm_context_entry"]["content"]
+        # 无 tool_calls
+        assert result["pending_tool_calls"] is None
+
+    def test_duplicate_metadata_system_message(self):
+        """duplicate_metadata=True 时，system_messages 包含反馈消息。"""
+        parsed = self._make_parsed(
+            speech="Doing things.",
+            metadata={"tool_calls": [{"tool": "bash"}]},
+            raw_minus_cognition="Doing things.\n\n<<<METADATA>>>\n{}\n<<</METADATA>>>",
+        )
+        parsed["duplicate_metadata"] = True
+
+        result = finalize_response(parsed, "Engineer", 46, "sess_001", duplicate_metadata=True)
+
+        # 有 system message 反馈
+        assert len(result["system_messages"]) > 0
+        sys_msg = result["system_messages"][0]
+        assert sys_msg["role"] == "user"
+        assert sys_msg["name"] == "System"
+        assert "truncated" in sys_msg["content"].lower() or "METADATA" in sys_msg["content"]
+
+    def test_llm_context_entry_has_required_fields(self):
+        """llm_context_entry 必须包含 role/name/content/index_id/timestamp。"""
+        parsed = self._make_parsed(speech="Hi", raw_minus_cognition="Hi")
+        result = finalize_response(parsed, "Kokoro", 47, "sess_001")
+
+        entry = result["llm_context_entry"]
+        assert entry["role"] == "assistant"
+        assert entry["name"] == "kokoro"  # agent_id, not display name
+        assert "index_id" in entry
+        assert entry["index_id"] == 47
+        assert "timestamp" in entry
+
+    def test_chat_history_entry_has_required_fields(self):
+        """chat_history_entry 必须包含 role/content/agent_id/index_id/timestamp/session_id。"""
+        parsed = self._make_parsed(speech="Hi", raw_minus_cognition="Hi")
+        result = finalize_response(parsed, "Kokoro", 48, "sess_001")
+
+        entry = result["chat_history_entry"]
+        assert entry["role"] == "assistant"
+        assert entry["agent_id"] == "kokoro"
+        assert entry["index_id"] == 48
+        assert entry["session_id"] == "sess_001"
+        assert "timestamp" in entry
+
+
+# ═══════════════════════════════════════════════════════════
+# Part 3: 一致性约束
+# ═══════════════════════════════════════════════════════════
+
+class TestConsistencyConstraints:
+    """llm_context 和 chat_history 之间的不变量。"""
+
+    def _make_parsed(self, speech=None, metadata=None, raw_minus_cognition="", method="envelope"):
+        return {
+            "cognition_content": None,
+            "metadata_json": metadata,
+            "speech_content": speech,
+            "raw_minus_cognition": raw_minus_cognition,
+            "parsing_method": method,
+            "duplicate_metadata": False,
+        }
+
+    def test_index_id_alignment(self):
+        """llm_context 和 chat_history 的 index_id 必须相同。"""
+        parsed = self._make_parsed(speech="Test", raw_minus_cognition="Test")
+        result = finalize_response(parsed, "Engineer", 99, "sess_001")
+
+        assert result["llm_context_entry"]["index_id"] == result["chat_history_entry"]["index_id"]
+
+    def test_speech_always_in_chat_history(self):
+        """只要有 speech，chat_history 必须包含它。"""
+        parsed = self._make_parsed(
+            speech="Visible to user",
+            metadata={"tool_calls": [{"tool": "bash"}]},
+            raw_minus_cognition="Visible to user\n\n<<<METADATA>>>\n{}\n<<</METADATA>>>",
+        )
+        result = finalize_response(parsed, "Engineer", 50, "sess_001")
+
+        assert "Visible to user" in result["chat_history_entry"]["content"]
+
+    def test_cognition_never_in_storage(self):
+        """COGNITION 内容绝不出现在 llm_context 或 chat_history 中。"""
+        raw = (
+            "<<<COGNITION>>>\nSecret thinking\n<<</COGNITION>>>\n\n"
+            "<<<SPEECH>>>\nPublic speech\n<<</SPEECH>>>"
+        )
+        parsed = parse_envelope_response(raw)
+        result = finalize_response(parsed, "Engineer", 51, "sess_001")
+
+        assert "Secret thinking" not in result["llm_context_entry"]["content"]
+        assert "Secret thinking" not in result["chat_history_entry"]["content"]
+        assert "COGNITION" not in result["llm_context_entry"]["content"]
+```
+:::
+
+测试集写好了。三组测试定义了：
+
+1. **Parser 新字段**（6 个 case）：`raw_minus_cognition` 只剥 COGNITION，其余原文保留
+2. **Finalizer 决策**（7 个 case）：llm_context 存 raw（含 METADATA），chat_history 存 speech，tool_calls 提取，duplicate 反馈
+3. **一致性约束**（3 个 case）：index_id 对齐、speech 必现于 chat_history、COGNITION 绝不入存储
+
+这些测试目前会 fail（`parse_envelope_response` 和 `finalize_response` 还不存在）。下一步是实现 `src/response_processor.py`，把 parser 逻辑从 Conductor 中提取出来并加上新字段，然后写 finalizer。
+
+要我现在开始实现，还是你先看测试定义有没有要调整的？
+
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "apply_diffs", "args": {"final": true, "stop_on_failure": false}}]}
+```
+<<</METADATA>>>
+                                                                                                            ----metadata_json----
+{"tool_calls": [{"tool": "apply_diffs", "args": {"final": true, "stop_on_failure": false}}]}
+                                                                                                            ----speech_content----
+测试风格确认：pytest + 数据驱动（ERROR_BOOK 模式）。现在写测试集，定义重构后的预期行为。
+
+测试分两组：
+1. **Parser 新字段**：`parse_envelope_response()` 返回 `raw_minus_cognition`（原文减 COGNITION，保留 METADATA）
+2. **Finalizer 决策**：`finalize_response()` 根据 parsed data 产出 llm_context/chat_history/tool_calls 的完整决策
+
+file block
+
+测试集写好了。三组测试定义了：
+
+1. **Parser 新字段**（6 个 case）：`raw_minus_cognition` 只剥 COGNITION，其余原文保留
+2. **Finalizer 决策**（7 个 case）：llm_context 存 raw（含 METADATA），chat_history 存 speech，tool_calls 提取，duplicate 反馈
+3. **一致性约束**（3 个 case）：index_id 对齐、speech 必现于 chat_history、COGNITION 绝不入存储
+
+这些测试目前会 fail（`parse_envelope_response` 和 `finalize_response` 还不存在）。下一步是实现 `src/response_processor.py`，把 parser 逻辑从 Conductor 中提取出来并加上新字段，然后写 finalizer。
+
+要我现在开始实现，还是你先看测试定义有没有要调整的？
+                                                                                                            ----raw_minus_cognition----
+测试风格确认：pytest + 数据驱动（ERROR_BOOK 模式）。现在写测试集，定义重构后的预期行为。
+
+测试分两组：
+1. **Parser 新字段**：`parse_envelope_response()` 返回 `raw_minus_cognition`（原文减 COGNITION，保留 METADATA）
+2. **Finalizer 决策**：`finalize_response()` 根据 parsed data 产出 llm_context/chat_history/tool_calls 的完整决策
+
+:::FILE
+**响应解析与存储决策的测试集 — 定义重构后的预期行为**
+# path
+"tests/test_response_finalizer.py"
+# code
+```python
+"""
+测试集：响应解析 (parse) + 存储决策 (finalize) 的统一行为定义。
+
+重构目标：
+- Parser 纯提取，不销毁原始文本。新增 raw_minus_cognition 字段。
+- Finalizer 拥有所有存储/分发策略，一次性决定 llm_context / chat_history / tool_calls。
+- llm_context 存 raw_minus_cognition（含 METADATA 原文），chat_history 存 speech。
+
+这些测试在实现之前编写，定义目标接口。实现后应全部通过。
+"""
+import pytest
+
+
+# ═══════════════════════════════════════════════════════════
+# Part 1: Parser — raw_minus_cognition 字段
+# ═══════════════════════════════════════════════════════════
+
+# 待实现：from src.response_processor import parse_envelope_response
+# 当前 parser 是 Conductor._parse_llm_output 的方法，重构后应提取为独立函数。
+# 接口定义：parse_envelope_response(raw_response: str) -> dict
+# 返回值：{
+#     "cognition_content": str | None,
+#     "metadata_json": dict | None,
+#     "speech_content": str | None,
+#     "raw_minus_cognition": str,  ← 新字段：原文减去 COGNITION 块，其余不动
+#     "parsing_method": str,
+#     "duplicate_metadata": bool,
+# }
+
+
+class TestParserRawMinusCognition:
+    """raw_minus_cognition = 原始响应减去 COGNITION 块，METADATA 和 SPEECH 标签保留。"""
+
+    def test_cognition_stripped_metadata_preserved(self):
+        """COGNITION 被剥离，METADATA 原文保留在 raw_minus_cognition 中。"""
+        raw = (
+            "<<<COGNITION>>>\nI'm thinking...\n<<</COGNITION>>>\n\n"
+            "<<<SPEECH>>>\nHello user\n<<</SPEECH>>>\n\n"
+            "<<<METADATA>>>\n```json\n{\"tool_calls\": []}\n```\n<<</METADATA>>>"
+        )
+        result = parse_envelope_response(raw)
+
+        # COGNITION 内容被提取
+        assert result["cognition_content"] == "I'm thinking..."
+        # METADATA JSON 被提取
+        assert result["metadata_json"] == {"tool_calls": []}
+        # SPEECH 被提取
+        assert result["speech_content"] == "Hello user"
+        # raw_minus_cognition 不含 COGNITION，但含 SPEECH 和 METADATA 原文
+        assert "COGNITION" not in result["raw_minus_cognition"]
+        assert "thinking" not in result["raw_minus_cognition"]
+        assert "<<<METADATA>>>" in result["raw_minus_cognition"]
+        assert "Hello user" in result["raw_minus_cognition"]
+
+    def test_no_cognition_raw_unchanged(self):
+        """无 COGNITION 时，raw_minus_cognition = 原始响应（不做任何修改）。"""
+        raw = "<<<SPEECH>>>\nHi\n<<</SPEECH>>>\n\n<<<METADATA>>>\n{}\n<<</METADATA>>>"
+        result = parse_envelope_response(raw)
+
+        assert result["cognition_content"] is None
+        assert result["raw_minus_cognition"] == raw
+
+    def test_pure_metadata_no_speech(self):
+        """纯 METADATA 无 SPEECH：raw_minus_cognition 保留 METADATA 原文。"""
+        raw = "<<<METADATA>>>\n```json\n{\"tool_calls\": [{\"tool\": \"bash\"}]}\n```\n<<</METADATA>>>"
+        result = parse_envelope_response(raw)
+
+        assert result["speech_content"] is None or result["speech_content"].strip() == ""
+        assert result["metadata_json"]["tool_calls"][0]["tool"] == "bash"
+        assert "<<<METADATA>>>" in result["raw_minus_cognition"]
+
+    def test_plaintext_fallback(self):
+        """无信封标签时走 plaintext 路径，raw_minus_cognition = 原文。"""
+        raw = "Just a plain response without any envelopes."
+        result = parse_envelope_response(raw)
+
+        assert result["parsing_method"] == "plaintext_fallback"
+        assert result["speech_content"] == raw
+        assert result["raw_minus_cognition"] == raw
+
+    def test_single_bracket_style(self):
+        """单尖括号风格（弱模型）也能正确剥离 COGNITION。"""
+        raw = "<COGNITION>\nthinking\n</COGNITION>\n\nHello world"
+        result = parse_envelope_response(raw)
+
+        assert result["cognition_content"] == "thinking"
+        assert "COGNITION" not in result["raw_minus_cognition"]
+        assert "Hello world" in result["raw_minus_cognition"]
+
+    def test_model_hallucinated_prefix_preserved_in_raw(self):
+        """模型幻觉出的 [Name](ID: X): 前缀保留在 raw_minus_cognition 中（不替模型修正错误）。"""
+        raw = "[Engineer](ID: 5): Hello\n\n<<<METADATA>>>\n{}\n<<</METADATA>>>"
+        result = parse_envelope_response(raw)
+
+        # raw_minus_cognition 保留模型的错误前缀
+        assert "[Engineer](ID: 5):" in result["raw_minus_cognition"]
+        # 但 speech_content 中前缀被 strip（供 UI 使用）
+        assert result["speech_content"] is not None
+        assert not result["speech_content"].startswith("[Engineer]")
+
+
+# ═══════════════════════════════════════════════════════════
+# Part 2: Finalizer — 存储决策
+# ═══════════════════════════════════════════════════════════
+
+# 待实现：from src.response_processor import finalize_response
+# 接口定义：finalize_response(parsed_data: dict, agent_display_name: str,
+#                              message_index_id: int, session_id: str,
+#                              duplicate_metadata: bool = False) -> dict
+# 返回值：{
+#     "llm_context_entry": dict,      # {"role": "assistant", "name": ..., "content": ..., "index_id": ..., "timestamp": ...}
+#     "chat_history_entry": dict,     # {"role": "assistant", "content": ..., "agent_id": ..., "index_id": ..., ...}
+#     "pending_tool_calls": list | None,
+#     "system_messages": list[dict],  # 需要注入 llm_context 的 System Messages
+# }
+
+
+class TestFinalizerStorageDecisions:
+    """Finalizer 一次性决定 llm_context 和 chat_history 的内容。"""
+
+    def _make_parsed(self, speech=None, metadata=None, raw_minus_cognition="", method="envelope"):
+        return {
+            "cognition_content": None,
+            "metadata_json": metadata,
+            "speech_content": speech,
+            "raw_minus_cognition": raw_minus_cognition,
+            "parsing_method": method,
+            "duplicate_metadata": False,
+        }
+
+    def test_speech_plus_tool_calls(self):
+        """有 speech + 有 tool_calls：llm_context 含 METADATA 原文，chat_history 只有 speech。"""
+        raw_meta = '<<<METADATA>>>\n```json\n{"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]}\n```\n<<</METADATA>>>'
+        parsed = self._make_parsed(
+            speech="Let me check the files.",
+            metadata={"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]},
+            raw_minus_cognition=f"Let me check the files.\n\n{raw_meta}",
+        )
+
+        result = finalize_response(parsed, "Engineer", 42, "sess_001")
+
+        # llm_context: 含 METADATA 原文（模型下一轮能看到自己的 tool_calls）
+        llm_content = result["llm_context_entry"]["content"]
+        assert "Let me check the files." in llm_content
+        assert "<<<METADATA>>>" in llm_content
+        assert "bash" in llm_content
+
+        # chat_history: 只有 speech（用户不需要看 JSON）
+        chat_content = result["chat_history_entry"]["content"]
+        assert chat_content == "Let me check the files."
+        assert "METADATA" not in chat_content
+
+        # tool_calls 被提取
+        assert result["pending_tool_calls"] is not None
+        assert result["pending_tool_calls"][0]["tool"] == "bash"
+
+    def test_pure_metadata_no_speech(self):
+        """纯 METADATA 无 speech：llm_context 有内容，chat_history 为空占位。"""
+        raw_meta = '<<<METADATA>>>\n```json\n{"tool_calls": [{"tool": "read_file"}]}\n```\n<<</METADATA>>>'
+        parsed = self._make_parsed(
+            speech=None,
+            metadata={"tool_calls": [{"tool": "read_file"}]},
+            raw_minus_cognition=raw_meta,
+        )
+
+        result = finalize_response(parsed, "Engineer", 43, "sess_001")
+
+        # llm_context: METADATA 原文
+        llm_content = result["llm_context_entry"]["content"]
+        assert "<<<METADATA>>>" in llm_content
+
+        # chat_history: 空 content（占位，保持 index 对齐）
+        assert result["chat_history_entry"]["content"] == ""
+
+        # tool_calls 被提取
+        assert result["pending_tool_calls"] is not None
+
+    def test_speech_only_no_metadata(self):
+        """纯 speech 无 METADATA：两边内容一致（除格式前缀）。"""
+        parsed = self._make_parsed(
+            speech="Hello, how are you?",
+            metadata=None,
+            raw_minus_cognition="Hello, how are you?",
+        )
+
+        result = finalize_response(parsed, "Kokoro", 44, "sess_001")
+
+        llm_content = result["llm_context_entry"]["content"]
+        chat_content = result["chat_history_entry"]["content"]
+
+        assert "Hello, how are you?" in llm_content
+        assert chat_content == "Hello, how are you?"
+        assert result["pending_tool_calls"] is None
+
+    def test_metadata_without_tool_calls(self):
+        """METADATA 存在但无 tool_calls（如 send_notes）：llm_context 仍保留 METADATA 原文。"""
+        raw_meta = '<<<METADATA>>>\n```json\n{"send_notes": [{"to": "User", "instruction": "remember this"}]}\n```\n<<</METADATA>>>'
+        parsed = self._make_parsed(
+            speech="Noted.",
+            metadata={"send_notes": [{"to": "User", "instruction": "remember this"}]},
+            raw_minus_cognition=f"Noted.\n\n{raw_meta}",
+        )
+
+        result = finalize_response(parsed, "Engineer", 45, "sess_001")
+
+        # llm_context 保留 METADATA（模型看到自己写的 notes 指令）
+        assert "<<<METADATA>>>" in result["llm_context_entry"]["content"]
+        # 无 tool_calls
+        assert result["pending_tool_calls"] is None
+
+    def test_duplicate_metadata_system_message(self):
+        """duplicate_metadata=True 时，system_messages 包含反馈消息。"""
+        parsed = self._make_parsed(
+            speech="Doing things.",
+            metadata={"tool_calls": [{"tool": "bash"}]},
+            raw_minus_cognition="Doing things.\n\n<<<METADATA>>>\n{}\n<<</METADATA>>>",
+        )
+        parsed["duplicate_metadata"] = True
+
+        result = finalize_response(parsed, "Engineer", 46, "sess_001", duplicate_metadata=True)
+
+        # 有 system message 反馈
+        assert len(result["system_messages"]) > 0
+        sys_msg = result["system_messages"][0]
+        assert sys_msg["role"] == "user"
+        assert sys_msg["name"] == "System"
+        assert "truncated" in sys_msg["content"].lower() or "METADATA" in sys_msg["content"]
+
+    def test_llm_context_entry_has_required_fields(self):
+        """llm_context_entry 必须包含 role/name/content/index_id/timestamp。"""
+        parsed = self._make_parsed(speech="Hi", raw_minus_cognition="Hi")
+        result = finalize_response(parsed, "Kokoro", 47, "sess_001")
+
+        entry = result["llm_context_entry"]
+        assert entry["role"] == "assistant"
+        assert entry["name"] == "kokoro"  # agent_id, not display name
+        assert "index_id" in entry
+        assert entry["index_id"] == 47
+        assert "timestamp" in entry
+
+    def test_chat_history_entry_has_required_fields(self):
+        """chat_history_entry 必须包含 role/content/agent_id/index_id/timestamp/session_id。"""
+        parsed = self._make_parsed(speech="Hi", raw_minus_cognition="Hi")
+        result = finalize_response(parsed, "Kokoro", 48, "sess_001")
+
+        entry = result["chat_history_entry"]
+        assert entry["role"] == "assistant"
+        assert entry["agent_id"] == "kokoro"
+        assert entry["index_id"] == 48
+        assert entry["session_id"] == "sess_001"
+        assert "timestamp" in entry
+
+
+# ═══════════════════════════════════════════════════════════
+# Part 3: 一致性约束
+# ═══════════════════════════════════════════════════════════
+
+class TestConsistencyConstraints:
+    """llm_context 和 chat_history 之间的不变量。"""
+
+    def _make_parsed(self, speech=None, metadata=None, raw_minus_cognition="", method="envelope"):
+        return {
+            "cognition_content": None,
+            "metadata_json": metadata,
+            "speech_content": speech,
+            "raw_minus_cognition": raw_minus_cognition,
+            "parsing_method": method,
+            "duplicate_metadata": False,
+        }
+
+    def test_index_id_alignment(self):
+        """llm_context 和 chat_history 的 index_id 必须相同。"""
+        parsed = self._make_parsed(speech="Test", raw_minus_cognition="Test")
+        result = finalize_response(parsed, "Engineer", 99, "sess_001")
+
+        assert result["llm_context_entry"]["index_id"] == result["chat_history_entry"]["index_id"]
+
+    def test_speech_always_in_chat_history(self):
+        """只要有 speech，chat_history 必须包含它。"""
+        parsed = self._make_parsed(
+            speech="Visible to user",
+            metadata={"tool_calls": [{"tool": "bash"}]},
+            raw_minus_cognition="Visible to user\n\n<<<METADATA>>>\n{}\n<<</METADATA>>>",
+        )
+        result = finalize_response(parsed, "Engineer", 50, "sess_001")
+
+        assert "Visible to user" in result["chat_history_entry"]["content"]
+
+    def test_cognition_never_in_storage(self):
+        """COGNITION 内容绝不出现在 llm_context 或 chat_history 中。"""
+        raw = (
+            "<<<COGNITION>>>\nSecret thinking\n<<</COGNITION>>>\n\n"
+            "<<<SPEECH>>>\nPublic speech\n<<</SPEECH>>>"
+        )
+        parsed = parse_envelope_response(raw)
+        result = finalize_response(parsed, "Engineer", 51, "sess_001")
+
+        assert "Secret thinking" not in result["llm_context_entry"]["content"]
+        assert "Secret thinking" not in result["chat_history_entry"]["content"]
+        assert "COGNITION" not in result["llm_context_entry"]["content"]
+```
+:::
+
+测试集写好了。三组测试定义了：
+
+1. **Parser 新字段**（6 个 case）：`raw_minus_cognition` 只剥 COGNITION，其余原文保留
+2. **Finalizer 决策**（7 个 case）：llm_context 存 raw（含 METADATA），chat_history 存 speech，tool_calls 提取，duplicate 反馈
+3. **一致性约束**（3 个 case）：index_id 对齐、speech 必现于 chat_history、COGNITION 绝不入存储
+
+这些测试目前会 fail（`parse_envelope_response` 和 `finalize_response` 还不存在）。下一步是实现 `src/response_processor.py`，把 parser 逻辑从 Conductor 中提取出来并加上新字段，然后写 finalizer。
+
+要我现在开始实现，还是你先看测试定义有没有要调整的？
+
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "apply_diffs", "args": {"final": true, "stop_on_failure": false}}]}
+```
+<<</METADATA>>>

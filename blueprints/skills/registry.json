@@ -1,0 +1,46 @@
+[
+  {
+    "path": "prompts/skills/regret",
+    "group": "workflow"
+  },
+  {
+    "path": "prompts/skills/proposal",
+    "group": "workflow"
+  },
+  {
+    "path": "prompts/skills/update",
+    "group": "workflow"
+  },
+  {
+    "path": "prompts/skills/summary",
+    "group": "workflow"
+  },
+  {
+    "path": "prompts/skills/metadata_reminder",
+    "group": "workflow"
+  },
+  {
+    "path": "prompts/skills/monitor",
+    "group": "utility"
+  },
+  {
+    "path": "prompts/skills/think",
+    "group": "utility"
+  },
+  {
+    "path": "prompts/skills/state",
+    "group": "utility"
+  },
+  {
+    "path": "prompts/skills/graph-query-step-0",
+    "group": "LTV"
+  },
+    {
+    "path": "prompts/skills/ai_play_LTV",
+    "group": "LTV"
+  },
+  {
+    "path": "prompts/skills/unity_document_query",
+    "group": "LTV"
+  }
+]

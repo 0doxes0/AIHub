@@ -1,0 +1,2637 @@
+=== server.js ===
+const express = require('express');
+const cors = require('cors');
+require('dotenv').config();
+const { driver, verifyConnection } = require('./db');
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// 测试写入节点
+app.post('/nodes', async (req, res) => {
+  const { name, type, summary } = req.body;
+  const session = driver.session();
+  try {
+    const result = await session.run(
+      `CREATE (n:Node {id: randomUUID(), name: $name, type: $type, summary: $summary, createdAt: datetime()})
+       RETURN n`,
+      { name, type, summary }
+    );
+    const node = result.records[0].get('n').properties;
+    res.json(node);
+  } finally {
+    await session.close();
+  }
+});
+
+// 读取所有节点，走NodeLayout->Node路径，合并返回布局和内容字段
+app.get('/nodes', async (req, res) => {
+  const session = driver.session();
+  try {
+    const result = await session.run(
+      `MATCH (nl:NodeLayout)-[:RENDERS]->(n:Node)
+       MATCH (nl)-[:APPEARS_IN]->(p:Projection {id: 'default'})
+       RETURN n, nl`
+    );
+    const nodes = result.records.map(r => ({
+      ...r.get('n').properties,
+      layoutId: r.get('nl').properties.id,
+      x: r.get('nl').properties.x,
+      y: r.get('nl').properties.y,
+      refx: r.get('nl').properties.refx ?? null,
+      refy: r.get('nl').properties.refy ?? null,
+      mobility: r.get('nl').properties.mobility ?? 'adaptive',
+      weight: r.get('nl').properties.weight ?? 0.6,
+    }));
+    res.json(nodes);
+  } finally {
+    await session.close();
+  }
+});
+
+// 批量更新NodeLayout属性（undo/redo用）
+app.patch('/nodes/batch/layout', async (req, res) => {
+  const { nodes, affected } = req.body;
+  const hasNodes = Array.isArray(nodes) && nodes.length > 0;
+  const hasAffected = Array.isArray(affected) && affected.length > 0;
+  if (!hasNodes && !hasAffected) {
+    return res.status(400).json({ error: 'nodes or affected array required' });
+  }
+  const session = driver.session();
+  try {
+    let totalUpdated = 0;
+    // 批量更新全量坐标+属性
+    if (hasNodes) {
+      const result = await session.run(
+        `UNWIND $nodes AS node
+         MATCH (nl:NodeLayout)-[:RENDERS]->(n:Node {id: node.id})
+         SET nl.x = node.x,
+             nl.y = node.y,
+             nl.refx = node.refx,
+             nl.refy = node.refy,
+             nl.mobility = node.mobility,
+             nl.weight = node.weight,
+             nl.refStrength = node.refStrength
+         RETURN count(nl) as updated`,
+        { nodes }
+      );
+      totalUpdated += result.records[0].get('updated').toNumber();
+    }
+    // 批量更新affected属性（weight/mobility/refStrength/refPoint）
+    if (hasAffected) {
+      const result = await session.run(
+        `UNWIND $affected AS a
+         MATCH (nl:NodeLayout)-[:RENDERS]->(n:Node {id: a.nodeId})
+         SET nl += a.props
+         RETURN count(nl) as updated`,
+        { affected: affected.map(a => {
+          const props = {};
+          if (a.weight !== undefined) props.weight = a.weight;
+          if (a.mobility !== undefined) props.mobility = a.mobility;
+          if (a.refStrength !== undefined) props.refStrength = a.refStrength;
+          if (a.refx !== undefined) { props.refx = a.refx; props.refy = a.refy; }
+          return { nodeId: a.nodeId, props };
+        })}
+      );
+      totalUpdated += result.records[0].get('updated').toNumber();
+    }
+    res.json({ updated: totalUpdated });
+  } finally {
+    await session.close();
+  }
+});
+
+// 更新NodeLayout属性（位置、mobility、weight等）
+app.patch('/nodes/:id/layout', async (req, res) => {
+  const { id } = req.params;
+  const { x, y, refx, refy, mobility, weight, refStrength } = req.body;
+  const session = driver.session();
+  try {
+    const setClauses = [];
+    const params = { nodeId: id };
+    if (x !== undefined)        { setClauses.push('nl.x = $x');               params.x = x; }
+    if (y !== undefined)        { setClauses.push('nl.y = $y');               params.y = y; }
+    if (refx !== undefined)     { setClauses.push('nl.refx = $refx');         params.refx = refx; }
+    if (refy !== undefined)     { setClauses.push('nl.refy = $refy');         params.refy = refy; }
+    if (mobility !== undefined) { setClauses.push('nl.mobility = $mobility'); params.mobility = mobility; }
+    if (weight !== undefined)   { setClauses.push('nl.weight = $weight');     params.weight = weight; }
+    if (refStrength !== undefined) { setClauses.push('nl.refStrength = $refStrength'); params.refStrength = refStrength; }
+
+    if (setClauses.length === 0) return res.status(400).json({ error: 'no fields to update' });
+
+    const result = await session.run(
+      `MATCH (nl:NodeLayout)-[:RENDERS]->(n:Node {id: $nodeId})
+       SET ${setClauses.join(', ')}
+       RETURN nl`,
+      params
+    );
+    if (result.records.length === 0) return res.status(404).json({ error: 'node not found' });
+    res.json(result.records[0].get('nl').properties);
+  } finally {
+    await session.close();
+  }
+});
+
+// 写入边
+app.post('/edges', async (req, res) => {
+  const { sourceId, targetId, type, comment } = req.body;
+  const session = driver.session();
+  try {
+    const result = await session.run(
+      `MATCH (a:Node {id: $sourceId}), (b:Node {id: $targetId})
+       CREATE (a)-[r:RELATES {id: randomUUID(), type: $type, comment: $comment}]->(b)
+       RETURN r, a.id as sourceId, b.id as targetId`,
+      { sourceId, targetId, type: type || 'relates', comment: comment || '' }
+    );
+    const record = result.records[0];
+    res.json({
+      ...record.get('r').properties,
+      sourceId: record.get('sourceId'),
+      targetId: record.get('targetId'),
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+// 读取所有边
+app.get('/edges', async (req, res) => {
+  const session = driver.session();
+  try {
+    const result = await session.run(
+      `MATCH (a:Node)-[r:RELATES]->(b:Node) RETURN r, a.id as sourceId, b.id as targetId`
+    );
+    const edges = result.records.map(rec => ({
+      ...rec.get('r').properties,
+      sourceId: rec.get('sourceId'),
+      targetId: rec.get('targetId'),
+    }));
+    res.json(edges);
+  } finally {
+    await session.close();
+  }
+});
+
+const PORT = process.env.PORT || 3001;
+app.listen(PORT, async () => {
+  await verifyConnection();
+  console.log(`Server running on http://localhost:${PORT}`);
+});
+
+=== db.js ===
+const neo4j = require('neo4j-driver');
+require('dotenv').config();
+
+const driver = neo4j.driver(
+  process.env.NEO4J_URI,
+  neo4j.auth.basic(process.env.NEO4J_USER, process.env.NEO4J_PASSWORD)
+);
+
+async function verifyConnection() {
+  const session = driver.session();
+  try {
+    await session.run('RETURN 1');
+    console.log('Neo4j connected successfully');
+  } finally {
+    await session.close();
+  }
+}
+
+module.exports = { driver, verifyConnection };
+
+=== .env ===
+NEO4J_URI=neo4j://127.0.0.1:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=wxgfwxgf
+PORT=3001
+
+=== vite.config.js ===
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, '')
+      }
+    }
+  }
+});
+
+=== src/store.js ===
+import { create } from 'zustand';
+import { FOCUS, LOD_THRESHOLDS } from './config';
+
+export const useStore = create((set, get) => ({
+  nodes: [],
+  edges: [],
+  selectedNodeIds: new Set(),
+  viewport: { x: 0, y: 0, zoom: 1 },
+  mode: 'normal', // normal | focus | edit
+  currentProjectionId: 'default',
+
+  focusNodeId: null,
+  focusNodeCoords: {}, // { [nodeId]: { x, y } } 临时坐标层，仅focus mode有效
+  focusHopMap: {},     // { [nodeId]: hopCount }
+  focusTreeEdgeIds: new Set(), // Dijkstra最短路径树上的边ID，focus mode下只渲染这些
+
+  refEditNodeId: null,
+
+  settings: {
+    focusHops: FOCUS.DEFAULT_HOPS,
+    hopRadiusX: FOCUS.HOP_RADIUS_X,
+    hopRadiusY: FOCUS.HOP_RADIUS_Y,
+    nodeWeightInfluence: FOCUS.NODE_WEIGHT_INFLUENCE,
+    edgeWeightInfluence: FOCUS.EDGE_WEIGHT_INFLUENCE,
+    lodBias: 1.0,
+    dampening: 0.5,
+  },
+
+  setNodes: (nodes) => set({ nodes }),
+  setEdges: (edges) => set({ edges }),
+  setViewport: (viewport) => set({ viewport }),
+  setMode: (mode) => set({ mode }),
+  updateSettings: (patch) => set((state) => ({
+    settings: { ...state.settings, ...patch },
+  })),
+
+  toggleSelectNode: (id) => set((state) => {
+    const next = new Set(state.selectedNodeIds);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return { selectedNodeIds: next };
+  }),
+  selectNode: (id) => set((state) => {
+    if (state.selectedNodeIds.has(id)) return {};
+    const next = new Set(state.selectedNodeIds);
+    next.add(id);
+    return { selectedNodeIds: next };
+  }),
+  deselectNode: (id) => set((state) => {
+    if (!state.selectedNodeIds.has(id)) return {};
+    const next = new Set(state.selectedNodeIds);
+    next.delete(id);
+    return { selectedNodeIds: next };
+  }),
+  clearSelection: () => set({ selectedNodeIds: new Set() }),
+
+  setRefEditNode: (id) => set({ refEditNodeId: id }),
+  enterFocus: (nodeId) => set({ mode: 'focus', focusNodeId: nodeId, focusNodeCoords: {}, focusHopMap: {}, focusTreeEdgeIds: new Set() }),
+  exitFocus: () => set({ mode: 'normal', focusNodeId: null, focusNodeCoords: {}, focusHopMap: {}, focusTreeEdgeIds: new Set(), selectedNodeIds: new Set() }),
+  setFocusNodeCoords: (coords) => set({ focusNodeCoords: coords }),
+  setFocusHopMap: (hopMap) => set({ focusHopMap: hopMap }),
+  setFocusTreeEdgeIds: (ids) => set({ focusTreeEdgeIds: ids }),
+
+  // ─── undo/redo ──────────────────────────────────────────────────────────
+  // Action: { type, undoState:{nodes}|null, redoState:{nodes}|null, affected:[{nodeId,oldXxx,newXxx}], draggedNodeIds? }
+  // 力学操作(drag/setMobility/setRefStrength/setRefPoint)：undoState/redoState为全量节点状态
+  // setWeight：undoState/redoState均为null，仅通过affected恢复
+  undoStack: [],
+  redoStack: [],
+  undoRedoVersion: 0,         // undo/redo时递增，驱动Sidebar等组件刷新本地state
+
+  /** 深拷贝当前所有节点的可恢复字段（不含fx/fy，那是力学内部状态） */
+  _captureFullState: () => {
+    const { nodes } = get();
+    return nodes.map(n => ({
+      id: n.id, x: n.x, y: n.y,
+      weight: n.weight, mobility: n.mobility,
+      refx: n.refx, refy: n.refy, refStrength: n.refStrength,
+    }));
+  },
+
+  /** 用全量状态恢复所有节点属性，不改变节点对象引用（保持D3 data join稳定） */
+  /** 用全量状态恢复所有节点属性。mutate现有对象以保持simRef引用，返回新数组触发React渲染 */
+  _applyFullState: (fullState) => set((state) => {
+    const map = Object.fromEntries(fullState.map(s => [s.id, s]));
+    // DEBUG: 打印fullState中fixed节点的坐标
+    const fixedInFull = fullState.filter(s => {
+      const node = state.nodes.find(n => n.id === s.id);
+      return node?.mobility === 'fixed';
+    });
+    if (fixedInFull.length > 0) {
+      console.log('[_applyFullState] fullState中fixed节点:', fixedInFull.map(s => ({ id: s.id, x: s.x?.toFixed(1), y: s.y?.toFixed(1) })));
+    }
+    state.nodes.forEach(n => {
+      const s = map[n.id];
+      if (!s) return;
+      n.x = s.x; n.y = s.y;
+      n.weight = s.weight; n.mobility = s.mobility;
+      n.refx = s.refx; n.refy = s.refy; n.refStrength = s.refStrength;
+    });
+    // DEBUG: 打印apply后fixed节点的坐标
+    const fixedAfter = state.nodes.filter(n => n.mobility === 'fixed');
+    if (fixedAfter.length > 0) {
+      console.log('[_applyFullState] apply后fixed节点:', fixedAfter.map(n => ({ id: n.id, x: n.x?.toFixed(1), y: n.y?.toFixed(1) })));
+    }
+    return { nodes: [...state.nodes] };
+  }),
+
+  /** 用affected数组恢复节点属性。useOld=true恢复old值(undo)，false恢复new值(redo) */
+  /** 用affected数组恢复节点属性。mutate现有对象以保持simRef引用。useOld=true恢复old值(undo)，false恢复new值(redo) */
+  _applyAffected: (affected, useOld) => set((state) => {
+    const map = Object.fromEntries(affected.map(a => [a.nodeId, a]));
+    state.nodes.forEach(n => {
+      const a = map[n.id];
+      if (!a) return;
+      if ('oldWeight' in a) n.weight = useOld ? a.oldWeight : a.newWeight;
+      if ('oldMobility' in a) n.mobility = useOld ? a.oldMobility : a.newMobility;
+      if ('oldRefStrength' in a) n.refStrength = useOld ? a.oldRefStrength : a.newRefStrength;
+      if ('oldRefx' in a) { n.refx = useOld ? a.oldRefx : a.newRefx; n.refy = useOld ? a.oldRefy : a.newRefy; }
+    });
+    return { nodes: [...state.nodes] };
+  }),
+
+  /** 操作开始时调用。type:操作类型。extra:{ affected, draggedNodeIds, startPending }。
+   *  startPending 默认 true，表示立即设 simUnsettled 等待力学收敛。
+   *  drag/setRefPoint 传 false，由松手回调手动设 simUnsettled。 */
+  pushSnapshot: (type, extra = {}) => set((state) => {
+    const isWeightOnly = type === 'setWeight';
+    const startPending = extra.startPending !== false; // 默认 true
+    const action = {
+      type,
+      undoState: isWeightOnly ? null : get()._captureFullState(),
+      redoState: null,  // 操作完成/力学收敛后由recordRedoState填充
+      affected: extra.affected || [],
+      alpha: extra.alpha ?? 0,  // 操作前simRef的alpha，仅供undo恢复操作前的模拟状态
+      simUnsettled: startPending, // per-action：这个action是否还在等待力学收敛
+      ...(extra.draggedNodeIds ? { draggedNodeIds: extra.draggedNodeIds } : {}),
+    };
+    const MAX_UNDO = 50;
+    const newUndo = [...state.undoStack, action];
+    if (newUndo.length > MAX_UNDO) newUndo.shift();
+    return { undoStack: newUndo, redoStack: [] };
+  }),
+
+  /** 操作完成/力学收敛后调用：填充栈顶Action的redoState并PATCH后端 */
+  /** commit时调用：更新栈顶Action的affected中的new值（如newWeight），然后可安全调用recordRedoState */
+  finalizeAffected: (affected) => {
+    const state = get();
+    if (state.undoStack.length === 0) return;
+    const action = state.undoStack[state.undoStack.length - 1];
+    const newUndo = [...state.undoStack];
+    newUndo[newUndo.length - 1] = { ...action, affected };
+    set({ undoStack: newUndo });
+  },
+
+  // 力学相关操作类型：这些操作的redoState需要等力学收敛后覆盖
+  _FORCE_ACTION_TYPES: ['drag', 'setMobility', 'setRefStrength', 'setRefPoint'],
+
+  /** 记录当前全量状态到栈顶力学action的redoState。
+   *  finalize=true：力学已收敛，设simUnsettled=false。
+   *  finalize=false：松手时立即记录，不停止力学等待。 */
+  recordRedoState: (opts = {}) => {
+    const { finalize = true } = opts;
+    const state = get();
+    console.log('[recordRedoState] finalize=', finalize, 'stackLen=', state.undoStack.length);
+    if (state.undoStack.length === 0) return;
+    // 从栈顶向下找第一个力学相关操作（setWeight不涉及力学，跳过）
+    let idx = state.undoStack.length - 1;
+    while (idx >= 0 && !get()._FORCE_ACTION_TYPES.includes(state.undoStack[idx].type)) {
+      idx--;
+    }
+    if (idx < 0) { console.log('[recordRedoState] 没找到力学action'); return; }
+    const action = state.undoStack[idx];
+    console.log('[recordRedoState] type=', action.type, 'idx=', idx, 'hasRedo=', !!action.redoState);
+    const isWeightOnly = action.type === 'setWeight';
+    const redoState = isWeightOnly ? null : get()._captureFullState();
+    const newUndo = [...state.undoStack];
+    // finalize时标记该action已收敛，不再设全局simUnsettled
+    newUndo[idx] = { ...action, redoState, simUnsettled: finalize ? false : action.simUnsettled };
+    set({ undoStack: newUndo });
+    // PATCH后端：全量坐标（不含fx/fy）+ affected中的new属性
+    const body = { nodes: redoState ?? [] };
+    if (action.affected.length > 0) {
+      body.affected = action.affected.map(a => {
+        const patch = { nodeId: a.nodeId };
+        if ('oldWeight' in a) patch.weight = a.newWeight;
+        if ('oldMobility' in a) patch.mobility = a.newMobility;
+        if ('oldRefStrength' in a) patch.refStrength = a.newRefStrength;
+        if ('oldRefx' in a) { patch.refx = a.newRefx; patch.refy = a.newRefy; }
+        return patch;
+      });
+    }
+    fetch('/api/nodes/batch/layout', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  },
+
+  undo: () => {
+    const state = get();
+    if (state.undoStack.length === 0) {
+      console.warn('[undo] undoStack为空，无操作可撤销');
+      return;
+    }
+    const action = state.undoStack[state.undoStack.length - 1];
+    set({
+      undoStack: state.undoStack.slice(0, -1),
+      redoStack: [...state.redoStack, action],
+      undoRedoVersion: state.undoRedoVersion + 1,
+    });
+    // 先停掉模拟，防止 tick 覆盖即将恢复的坐标（stop不触发收敛检测）
+    const simRef = window.__simRef;
+    if (simRef?.current) {
+      console.log('[undo] stop simRef, action.simUnsettled=', action.simUnsettled, 'action.alpha=', action.alpha);
+      simRef.current.stop();
+    }
+
+    // 恢复undoState（全量坐标+属性）和affected.old值
+    // 恢复undoState（全量坐标+属性）和affected.old值
+    if (action.undoState) get()._applyFullState(action.undoState);
+    if (action.affected.length > 0) get()._applyAffected(action.affected, true);
+    // 同步simRef内部节点坐标并清除fx/fy，确保D3 simulation和store看到同一份数据
+    // _applyFullState已mutate了state.nodes的元素对象，但simRef.nodes()可能持有不同引用
+    // 不清除fx/fy会导致simulation把节点拉到旧位置（undo前的拖拽残留）
+    if (simRef?.current) {
+      const simNodes = simRef.current.nodes();
+      const storeMap = Object.fromEntries(get().nodes.map(n => [n.id, n]));
+      simNodes.forEach(sn => {
+        const st = storeMap[sn.id];
+        if (st) {
+          sn.x = st.x; sn.y = st.y;
+          sn.fx = null; sn.fy = null;
+        }
+      });
+    }
+    // PATCH后端：只发送非空字段
+    // DEBUG: 打印apply后fixed节点坐标
+    const fixedAfterUndo = get().nodes.filter(n => n.mobility === 'fixed');
+    if (fixedAfterUndo.length > 0) {
+      console.log('[undo] apply后fixed节点:', fixedAfterUndo.map(n => ({ id: n.id, x: n.x?.toFixed(1), y: n.y?.toFixed(1), fx: n.fx?.toFixed(1), fy: n.fy?.toFixed(1) })));
+    }
+    // PATCH后端：只发送非空字段
+    const body = {};
+    if (action.undoState && action.undoState.length > 0) body.nodes = action.undoState;
+    if (action.affected.length > 0) {
+      body.affected = action.affected.map(a => {
+        const patch = { nodeId: a.nodeId };
+        if ('oldWeight' in a) patch.weight = a.oldWeight;
+        if ('oldMobility' in a) patch.mobility = a.oldMobility;
+        if ('oldRefStrength' in a) patch.refStrength = a.oldRefStrength;
+        if ('oldRefx' in a) { patch.refx = a.oldRefx; patch.refy = a.oldRefy; }
+        return patch;
+      });
+    }
+    if (Object.keys(body).length > 0) {
+      fetch('/api/nodes/batch/layout', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
+    // 恢复操作前的alpha，决定是否需要继续等收敛
+    const restoredAlpha = action.alpha ?? 0;
+    if (simRef?.current) {
+      simRef.current.alpha(restoredAlpha);
+      if (restoredAlpha > 0.005) {
+        simRef.current.restart();
+        console.log('[undo] restart simRef, restoredAlpha=', restoredAlpha);
+      } else {
+        console.log('[undo] alpha too low, simRef stays stopped. restoredAlpha=', restoredAlpha);
+      }
+    }
+  },
+
+  redo: () => {
+    const state = get();
+    if (state.redoStack.length === 0) {
+      console.warn('[redo] redoStack为空，无操作可重做');
+      return;
+    }
+    const action = state.redoStack[state.redoStack.length - 1];
+    set({
+      redoStack: state.redoStack.slice(0, -1),
+      undoStack: [...state.undoStack, action],
+      undoRedoVersion: state.undoRedoVersion + 1,
+    });
+    // 先停掉模拟，防止 tick 覆盖即将恢复的坐标（stop不触发收敛检测）
+    const simRef = window.__simRef;
+    if (simRef?.current) {
+      console.log('[redo] stop simRef, action.simUnsettled=', action.simUnsettled, 'action.alpha=', action.alpha);
+      simRef.current.stop();
+    }
+
+    // 恢复redoState（全量坐标+属性）和affected.new值
+    // 恢复redoState（全量坐标+属性）和affected.new值
+    if (action.redoState) get()._applyFullState(action.redoState);
+    if (action.affected.length > 0) get()._applyAffected(action.affected, false);
+    // 同步simRef内部节点坐标并清除fx/fy，确保D3 simulation和store看到同一份数据
+    if (simRef?.current) {
+      const simNodes = simRef.current.nodes();
+      const storeMap = Object.fromEntries(get().nodes.map(n => [n.id, n]));
+      simNodes.forEach(sn => {
+        const st = storeMap[sn.id];
+        if (st) {
+          sn.x = st.x; sn.y = st.y;
+          sn.fx = null; sn.fy = null;
+        }
+      });
+    }
+    // PATCH后端：只发送非空字段
+    // DEBUG: 打印apply后fixed节点坐标
+    const fixedAfterRedo = get().nodes.filter(n => n.mobility === 'fixed');
+    if (fixedAfterRedo.length > 0) {
+      console.log('[redo] apply后fixed节点:', fixedAfterRedo.map(n => ({ id: n.id, x: n.x?.toFixed(1), y: n.y?.toFixed(1), fx: n.fx?.toFixed(1), fy: n.fy?.toFixed(1) })));
+    }
+    // PATCH后端：只发送非空字段
+    const body = {};
+    if (action.redoState && action.redoState.length > 0) body.nodes = action.redoState;
+    if (action.affected.length > 0) {
+      body.affected = action.affected.map(a => {
+        const patch = { nodeId: a.nodeId };
+        if ('oldWeight' in a) patch.weight = a.newWeight;
+        if ('oldMobility' in a) patch.mobility = a.newMobility;
+        if ('oldRefStrength' in a) patch.refStrength = a.newRefStrength;
+        if ('oldRefx' in a) { patch.refx = a.newRefx; patch.refy = a.newRefy; }
+        return patch;
+      });
+    }
+    if (Object.keys(body).length > 0) {
+      fetch('/api/nodes/batch/layout', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
+    // redo：读action自己的simUnsettled决定是否重算力学
+    // 用固定0.3重启模拟，而非action.alpha（action.alpha是操作前的值，仅供undo恢复）
+    if (action.simUnsettled) {
+      if (simRef?.current) {
+        simRef.current.alpha(0.3).restart();
+      }
+      console.log('[redo] action.simUnsettled=true, restart simRef, alpha=0.3');
+    } else {
+      if (simRef?.current) {
+        simRef.current.alpha(0).stop();
+      }
+      console.log('[redo] action.simUnsettled=false, alpha=0, simRef stopped');
+    }
+  },
+}));
+
+
+=== src/App.jsx ===
+import { useEffect, useRef, useState } from 'react';
+import * as d3 from 'd3';
+import { useStore } from './store';
+import { LOD_THRESHOLDS, ANIM, LAYOUT, FOCUS, FORCE_SIM } from './config';
+import Sidebar from './Sidebar';
+import { initRefEditLayer, tickRefEditLayer, wasJustDropped } from './refEditLayer';
+
+const SIDEBAR_W = 280;
+const FULL_WIDTH = window.innerWidth;
+const HEIGHT = window.innerHeight;
+
+// ==================== Archetype 2: 真·时间轴画卷式控制中心 ====================
+const THRESHOLD_ZOOM = 1.2;          // 触发卡片自主展开的视口缩放门槛
+const ANIM_SPEED = 0.04;             // 自主时间轴步进速度 (每帧递增量)
+const CARD_W = 360;                  // 信用卡级黄金宽度
+const CARD_H = 175;                  // 信用卡级黄金高度 (消灭过扁形态)
+const HEADER_H = 44;                 // 顶部标题舱段像素高度
+const LEFT_BOOK_TAB_W = 16;          // 移到左侧的书签标签壁厚
+
+// LOD2 非对称磁场专用微调参数 (极致扁长化)
+const MAGNETIC_GAP = 12;             // 中央零点向两侧推开的物理缝隙
+const LOD2_BOX_H = 90;               // 刚好约为 CARD_H 的二分之三缩减版 (比卡片更扁长)
+const LOD2_BOX_W = 220;              // 开阔摘要舱横向宽度
+
+const TYPE_COLOR = {
+  system: '#a78bfa',
+  mechanic: '#7b8cff',
+  'enemy-type': '#f87171',
+};
+
+// 预设的高质量、非占位符真实领域知识Tags，拉满高密度信息索取
+const REAL_TAGS = ['CORE_SYS', 'DATA_PIPE', 'RUNTIME', 'DRIVEN'];
+
+export default function App() {
+  const { nodes, setNodes, edges, setEdges, selectedNodeIds, undo, redo } = useStore();
+  const sidebarOpen = useStore(s => s.selectedNodeIds.size > 0 || s.mode === 'focus');
+  const [svgWidth, setSvgWidth] = useState(FULL_WIDTH);
+  const runFocusForceRef = useRef(null);
+  const focusAnimCoordsRef = useRef({}); // focus动画插值坐标层，key: nodeId, value: {x, y}
+  const originalCoordsRef = useRef({});  // 进入focus前的原始坐标快照，退出时恢复d.x/d.y
+  const focusVisibleIdsRef = useRef(null); // 缓存focus模式下的可见节点ID集合
+  const exitFocusTargetRef = useRef(null); // 退出时要居中的节点ID，exitFocus()清掉store前存下来
+  const svgRef = useRef(null);
+  const gRef = useRef(null);
+  const zoomRef = useRef({ k: 1, x: 0, y: 0 });
+  const zoomInstanceRef = useRef(null);
+  const fpsRef = useRef(null);
+  const fpsTimestamps = useRef([]);
+  const simRef = useRef(null);
+  const dragStateRef = useRef(null); // { nodeId, node, startX, startY, moved, altDrag }
+  const svgWidthRef = useRef(FULL_WIDTH);
+
+  // 内部节点时间轴过渡状态机 (每个节点独立拥有 0.0 到 1.0 的自主时间状态)
+  const nodeAnimsRef = useRef({});
+  // 内存级节点独立 Hover 状态状态机，驱动四角星芒与右侧扁长舱段的显隐
+  const nodeHoversRef = useRef({});
+
+  useEffect(() => {
+    const target = sidebarOpen ? FULL_WIDTH - SIDEBAR_W : FULL_WIDTH;
+    setSvgWidth(target);
+    svgWidthRef.current = target;
+  }, [sidebarOpen]);
+
+  // 1. 数据装载与硬核拓扑底壳解算
+  useEffect(() => {
+    Promise.all([
+      fetch('/api/nodes').then(r => r.json()),
+      fetch('/api/edges').then(r => r.json()),
+    ]).then(([nodesData, edgesData]) => {
+
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.font = 'bold 17px monospace';
+
+      const positioned = nodesData.map(n => {
+        nodeAnimsRef.current[n.id] = { lod0: 0, lod1: 0, lod2: 0, hoverT: 0 };
+        nodeHoversRef.current[n.id] = false;
+        const measured = ctx.measureText(n.name ?? '');
+        const conceptChars = (n.concept ?? '').length;
+        const conceptLines = Math.ceil(conceptChars / LAYOUT.LOD0_CONCEPT_CHARS_PER_LINE);
+        const estimatedH = LAYOUT.HEADER_H + LAYOUT.LOD0_SUMMARY_H + LAYOUT.LOD0_DIVIDER_H + conceptLines * LAYOUT.LOD0_CONCEPT_LINE_H + 32;
+        const lod0ComputedH = Math.min(LAYOUT.LOD0_CARD_H_MAX, Math.max(LAYOUT.LOD0_CARD_H_MIN, estimatedH));
+        return {
+          ...n,
+          x: n.x ?? FULL_WIDTH / 2,
+          y: n.y ?? HEIGHT / 2,
+          phase: Math.random() * Math.PI * 2,
+          measuredNameW: measured.width + 16,
+          lod0ComputedH,
+        };
+      });
+
+      const linkedEdges = edgesData.map(e => ({
+        ...e,
+        source: positioned.find(n => n.id === e.sourceId),
+        target: positioned.find(n => n.id === e.targetId),
+      })).filter(e => e.source && e.target);
+
+      const sim = d3.forceSimulation(positioned)
+        .force('charge', d3.forceManyBody().strength(FORCE_SIM.CHARGE_STRENGTH))
+        .force('x', d3.forceX(FULL_WIDTH / 2).strength(FORCE_SIM.CENTER_STRENGTH))
+        .force('y', d3.forceY(HEIGHT / 2).strength(FORCE_SIM.CENTER_STRENGTH))
+        .force('link', d3.forceLink(linkedEdges).distance(FORCE_SIM.LINK_DISTANCE).id(d => d.id))
+        .alphaDecay(0.008)
+        .stop();
+
+      simRef.current = sim;
+
+      setNodes(positioned);
+      setEdges(edgesData);
+    });
+  }, []);
+
+  // 2. 视口动态矩阵控制
+  useEffect(() => {
+    if (!svgRef.current || !gRef.current) return;
+
+    let wheelVelocity = 0;
+    let inertiaFrame = null;
+    let lastMousePos = [FULL_WIDTH / 2, HEIGHT / 2];
+
+    const zoom = d3.zoom()
+      .scaleExtent([0.05, 12])
+      .filter(event => event.type !== 'dblclick' && event.type !== 'wheel')
+      .on('zoom', (event) => {
+        zoomRef.current = { k: event.transform.k, x: event.transform.x, y: event.transform.y };
+        d3.select(gRef.current).attr('transform', event.transform);
+        updateGrid(event.transform);
+      });
+
+    zoomInstanceRef.current = zoom;
+    const svg = d3.select(svgRef.current);
+    svg.call(zoom);
+
+    function applyInertia() {
+      if (Math.abs(wheelVelocity) < 0.0008) {
+        wheelVelocity = 0;
+        return;
+      }
+      svg.call(zoom.scaleBy, Math.exp(wheelVelocity), lastMousePos);
+      wheelVelocity *= 0.950;
+      inertiaFrame = requestAnimationFrame(applyInertia);
+    }
+
+    svg.on('wheel.custom', (event) => {
+      event.preventDefault();
+      if (inertiaFrame) cancelAnimationFrame(inertiaFrame);
+      lastMousePos = d3.pointer(event);
+      const delta = -event.deltaY * 0.0002;
+      wheelVelocity = wheelVelocity * 0.5 + delta;
+      wheelVelocity = Math.max(-0.25, Math.min(0.25, wheelVelocity));
+      inertiaFrame = requestAnimationFrame(applyInertia);
+    }, { passive: false });
+
+    return () => {
+      if (inertiaFrame) cancelAnimationFrame(inertiaFrame);
+    };
+  }, [nodes]);
+
+  // 底层同步多级网格
+  function updateGrid(t) {
+    if (!svgRef.current) return;
+    const svg = d3.select(svgRef.current);
+    const { k, x: tx, y: ty } = t;
+    const LEVELS = [
+      { id: 'grid-0', size: 1920, r: 1.8 },
+      { id: 'grid-1', size: 480, r: 1.8 },
+      { id: 'grid-2', size: 120, r: 1.8 },
+      { id: 'grid-3', size: 30, r: 1.8 },
+    ];
+    LEVELS.forEach(({ id, size }) => {
+      const screenSize = size * k;
+      let opacity = 0;
+      const TARGET = 120;
+      const BAND = 6;
+      const MAX_OP = 0.24;
+      const ratio = screenSize / TARGET;
+      if (ratio > 1 / BAND && ratio < BAND) {
+        const fade = 1 - Math.abs(Math.log(ratio) / Math.log(BAND));
+        opacity = Math.max(0, fade) * MAX_OP;
+      }
+      svg.select(`#${id}`)
+        .attr('x', ((tx % screenSize) + screenSize) % screenSize)
+        .attr('y', ((ty % screenSize) + screenSize) % screenSize)
+        .attr('width', screenSize)
+        .attr('height', screenSize);
+      svg.select(`.${id}-rect`).attr('opacity', opacity);
+    });
+  }
+
+  function computeNodeLOD(effectiveZoom) {
+    if (effectiveZoom < LOD_THRESHOLDS.LOD4_MAX) return 'lod4';
+    if (effectiveZoom < LOD_THRESHOLDS.LOD3_MAX) return 'lod3';
+    if (effectiveZoom < LOD_THRESHOLDS.LOD2_MAX) return 'lod2';
+    return 'lod1';
+  }
+
+  function hideAll(grp) {
+    grp.select('.lod3-label').style('display', 'none');
+    grp.select('.lod2-title-fo').style('display', 'none');
+    grp.select('.lod2-title-underline').style('display', 'none');
+    grp.select('.lod2-hover-bg').style('display', 'none');
+    grp.select('.lod2-hover-stripes').style('display', 'none');
+    grp.select('.lod2-hover-border').style('display', 'none');
+    grp.select('.lod2-hover-fo').style('display', 'none');
+    grp.select('.scroll-card-body').style('display', 'none');
+    grp.select('.scroll-axis-top').style('display', 'none');
+    grp.select('.scroll-axis-bottom').style('display', 'none');
+    grp.select('.scroll-header-bg').style('display', 'none');
+    grp.select('.scroll-body-stripes').style('display', 'none');
+    grp.select('.scroll-mid-divider').style('display', 'none');
+    grp.select('.scroll-left-book-tab').style('display', 'none');
+    grp.select('.scroll-left-tab-text').style('display', 'none');
+    grp.select('.scroll-content-fo').style('display', 'none');
+    grp.select('.lod0-divider').style('display', 'none');
+    grp.select('.lod0-concept-fo').style('display', 'none');
+    grp.select('.center-dot').attr('transform', null);
+  }
+
+  function applyLOD4(grp, d, anim, stroke, ts, noNoise = false) {
+    anim.lod1 = 0; anim.lod2 = 0;
+    const r = LAYOUT.LOD4_DOT_R;
+    const nx = noNoise ? 0 : ANIM.NOISE_AMP_LOD4 * Math.sin(ANIM.NOISE_SPEED * ts + (d.phase ?? 0));
+    const ny = noNoise ? 0 : ANIM.NOISE_AMP_LOD4 * Math.cos(ANIM.NOISE_SPEED * ts + (d.phase ?? 0) * 1.3);
+    d.computedX = d.x + nx;
+    d.computedY = d.y + ny;
+    grp.attr('transform', `translate(${d.computedX}, ${d.computedY})`);
+    grp.select('.hit-area-dot').attr('r', r * 4).attr('cx', 0).attr('cy', 0);
+    grp.select('.center-dot')
+      .attr('d', `M 0,-${r} A ${r},${r} 0 1,1 0,${r} A ${r},${r} 0 1,1 0,-${r} Z`)
+      .attr('fill', stroke)
+      .attr('opacity', 0.5)
+      .style('filter', 'none');
+  }
+
+  function applyLOD3(grp, d, anim, stroke, ts, counterScale, noNoise = false) {
+    anim.lod1 = 0; anim.lod2 = 0;
+    const nx = noNoise ? 0 : ANIM.NOISE_AMP_LOD3 * Math.sin(ANIM.NOISE_SPEED * ts + (d.phase ?? 0));
+    const ny = noNoise ? 0 : ANIM.NOISE_AMP_LOD3 * Math.cos(ANIM.NOISE_SPEED * ts + (d.phase ?? 0) * 1.3);
+    d.computedX = d.x + nx;
+    d.computedY = d.y + ny;
+    grp.attr('transform', `translate(${d.computedX}, ${d.computedY}) scale(${counterScale})`);
+    grp.select('.hit-area-dot').attr('r', 40).attr('cx', 0).attr('cy', 0);
+    grp.select('.center-dot')
+      .attr('d', 'M 0,-4.5 A 4.5,4.5 0 1,1 0,4.5 A 4.5,4.5 0 1,1 0,-4.5 Z')
+      .attr('fill', stroke)
+      .attr('opacity', 0.88)
+      .style('filter', `drop-shadow(0 0 7px ${stroke})`);
+    grp.select('.lod3-label')
+      .style('display', null)
+      .attr('x', 0).attr('y', -11)
+      .attr('fill', '#c3c3e6')
+      .attr('opacity', 0.88)
+      .text(d.name ?? '');
+  }
+
+  function applyLOD2(grp, d, anim, stroke, ts, counterScale) {
+    anim.lod0 = 0; anim.lod1 = 0;
+    anim.lod2 = Math.min(1.0, anim.lod2 + ANIM.LOD2_SPEED);
+    const t2 = anim.lod2;
+    const hoverT = anim.hoverT;
+
+    const nx = ANIM.NOISE_AMP_LOD2 * Math.sin(ANIM.NOISE_SPEED * ts + (d.phase ?? 0));
+    const ny = ANIM.NOISE_AMP_LOD2 * Math.cos(ANIM.NOISE_SPEED * ts + (d.phase ?? 0) * 1.3);
+    d.computedX = d.x + nx;
+    d.computedY = d.y + ny;
+
+    grp.attr('transform', `translate(${d.x}, ${d.y}) scale(${counterScale})`);
+    grp.select('.hit-area-dot').attr('r', 40).attr('cx', 0).attr('cy', 0);
+
+    grp.select('.center-dot')
+      .attr('transform', `translate(${nx}, ${ny})`)
+      .attr('d', hoverT > 0.5
+        ? 'M 0,-8 L 2,-2 L 8,0 L 2,2 L 0,8 L -2,2 L -8,0 L -2,-2 Z'
+        : 'M 0,-4.5 A 4.5,4.5 0 1,1 0,4.5 A 4.5,4.5 0 1,1 0,-4.5 Z')
+      .attr('fill', stroke)
+      .attr('opacity', 0.9 + hoverT * 0.1)
+      .style('filter', `drop-shadow(0 0 ${7 + hoverT * 3}px ${stroke})`);
+
+    const fullW = d.measuredNameW ?? 80;
+    const currentTitleW = t2 * fullW;
+    const textOpacity = t2 < ANIM.TEXT_APPEAR_THRESHOLD
+      ? 0
+      : (t2 - ANIM.TEXT_APPEAR_THRESHOLD) / (1 - ANIM.TEXT_APPEAR_THRESHOLD);
+
+    grp.select('.lod2-title-fo')
+      .style('display', null)
+      .attr('x', -LAYOUT.LOD2_GAP - currentTitleW)
+      .attr('y', -LAYOUT.LOD2_FO_H / 2)
+      .attr('width', currentTitleW)
+      .attr('height', LAYOUT.LOD2_FO_H)
+      .attr('opacity', textOpacity);
+
+    const ulY = LAYOUT.LOD2_FO_H / 2 + LAYOUT.LOD2_UNDERLINE_YGAP;
+    grp.select('.lod2-title-underline')
+      .style('display', null)
+      .attr('x1', -LAYOUT.LOD2_GAP - currentTitleW - LAYOUT.LOD2_UNDERLINE_XSHIFT)
+      .attr('y1', ulY)
+      .attr('x2', -LAYOUT.LOD2_GAP - LAYOUT.LOD2_UNDERLINE_XSHIFT)
+      .attr('y2', ulY)
+      .attr('stroke', stroke)
+      .attr('stroke-width', 1.2)
+      .attr('opacity', t2 * 0.65);
+
+    if (hoverT > 0) {
+      const currentHoverW = hoverT * LAYOUT.HOVER_BOX_W;
+      const boxX = LAYOUT.HOVER_BOX_GAP;
+      const boxY = -LAYOUT.HOVER_BOX_H / 2;
+      grp.select('.lod2-hover-bg')
+        .style('display', null)
+        .attr('x', boxX).attr('y', boxY)
+        .attr('width', currentHoverW).attr('height', LAYOUT.HOVER_BOX_H);
+      grp.select('.lod2-hover-stripes')
+        .style('display', null)
+        .attr('x', boxX).attr('y', boxY)
+        .attr('width', currentHoverW).attr('height', LAYOUT.HOVER_BOX_H)
+        .attr('opacity', 0.55);
+      grp.select('.lod2-hover-border')
+        .style('display', null)
+        .attr('x', boxX).attr('y', boxY)
+        .attr('width', currentHoverW).attr('height', LAYOUT.HOVER_BOX_H)
+        .attr('stroke', stroke).attr('stroke-width', 0.8)
+        .attr('opacity', hoverT * 0.7);
+      grp.select('.lod2-hover-fo')
+        .style('display', null)
+        .attr('x', boxX).attr('y', boxY)
+        .attr('width', currentHoverW).attr('height', LAYOUT.HOVER_BOX_H)
+        .attr('opacity', hoverT);
+    }
+  }
+
+  function applyLOD1(grp, d, anim, stroke, color, currentZoom) {
+    anim.lod0 = 0; anim.lod2 = 0;
+    anim.lod1 = Math.min(1.0, anim.lod1 + ANIM.LOD1_SPEED);
+    const t1 = anim.lod1;
+    const { CARD_W, CARD_H, HEADER_H, LEFT_BOOK_TAB_W } = LAYOUT;
+
+    d.computedX = d.x;
+    d.computedY = d.y;
+
+    const counterScale = Math.pow(currentZoom, -0.75);
+    grp.attr('transform', `translate(${d.x}, ${d.y}) scale(${counterScale})`);
+    grp.select('.hit-area-dot').attr('r', 40).attr('cx', 0).attr('cy', 0);
+
+    const tWidth = t1 < 0.3 ? t1 / 0.3 : 1.0;
+    const tHeight = t1 < 0.3 ? 0.01 : (t1 - 0.3) / 0.7;
+    const currentW = tWidth * CARD_W;
+    const currentH = tHeight * CARD_H;
+    const cardX = -currentW / 2;
+    const cardY = -currentH / 2;
+
+    grp.select('.center-dot')
+      .attr('d', 'M 0,-4.5 A 4.5,4.5 0 1,1 0,4.5 A 4.5,4.5 0 1,1 0,-4.5 Z')
+      .attr('fill', stroke)
+      .attr('opacity', Math.max(0, 1.0 - tHeight * 2.5))
+      .style('filter', 'none');
+
+    if (tHeight > 0.01) {
+      grp.select('.scroll-axis-top')
+        .style('display', null)
+        .attr('x1', cardX).attr('y1', cardY)
+        .attr('x2', cardX + currentW).attr('y2', cardY)
+        .attr('stroke', stroke).attr('stroke-width', 2.2).attr('opacity', tHeight);
+      grp.select('.scroll-axis-bottom')
+        .style('display', null)
+        .attr('x1', cardX).attr('y1', cardY + currentH)
+        .attr('x2', cardX + currentW).attr('y2', cardY + currentH)
+        .attr('stroke', stroke).attr('stroke-width', 2.2).attr('opacity', tHeight);
+    }
+
+    grp.select('.scroll-card-body')
+      .style('display', null)
+      .attr('x', cardX).attr('y', cardY)
+      .attr('width', currentW).attr('height', currentH)
+      .attr('stroke', stroke).attr('stroke-width', 0.8)
+      .attr('opacity', tWidth)
+      .style('filter', `drop-shadow(0 0 ${tWidth * 6}px ${stroke}1a)`);
+
+    grp.select('.scroll-header-bg')
+      .style('display', null)
+      .attr('x', cardX + 0.5).attr('y', cardY + 0.5)
+      .attr('width', Math.max(0, currentW - 1.0))
+      .attr('height', Math.min(HEADER_H, currentH))
+      .attr('opacity', tWidth * 0.9);
+
+    if (currentH > HEADER_H) {
+      grp.select('.scroll-body-stripes')
+        .style('display', null)
+        .attr('x', cardX + 0.5).attr('y', cardY + HEADER_H)
+        .attr('width', Math.max(0, currentW - 1.0))
+        .attr('height', Math.max(0, currentH - HEADER_H - 0.5))
+        .attr('opacity', tWidth);
+      grp.select('.scroll-mid-divider')
+        .style('display', null)
+        .attr('x1', cardX).attr('y1', cardY + HEADER_H)
+        .attr('x2', cardX + currentW).attr('y2', cardY + HEADER_H)
+        .attr('stroke', stroke).attr('opacity', tWidth * 0.35);
+    }
+
+    if (currentH >= 40) {
+      const tabHeight = 75;
+      const tabY = cardY + 10;
+      grp.select('.scroll-left-book-tab')
+        .style('display', null)
+        .attr('d', `M ${cardX},${tabY} L ${cardX - LEFT_BOOK_TAB_W},${tabY + 3} L ${cardX - LEFT_BOOK_TAB_W},${tabY + tabHeight - 7} L ${cardX},${tabY + tabHeight} Z`)
+        .attr('fill', color).attr('opacity', tWidth);
+      grp.select('.scroll-left-tab-text')
+        .style('display', null)
+        .attr('transform', `translate(${cardX - LEFT_BOOK_TAB_W + 11}, ${tabY + tabHeight / 2 - 2}) rotate(-90)`)
+        .attr('opacity', tWidth);
+    }
+
+    if (t1 > 0.7) {
+      grp.select('.scroll-content-fo')
+        .style('display', null)
+        .attr('x', cardX).attr('y', cardY)
+        .attr('width', currentW).attr('height', currentH)
+        .attr('opacity', (t1 - 0.7) / 0.3);
+      grp.select('.lod1-tags-box').style('display', 'flex');
+      grp.select('.lod0-tags-box').style('display', 'none');
+    }
+  }
+
+  function applyLOD0(grp, d, anim, stroke, color, currentZoom) {
+    anim.lod1 = 0; anim.lod2 = 0;
+    anim.lod0 = Math.min(1.0, anim.lod0 + ANIM.LOD0_SPEED);
+    const t = anim.lod0;
+    const { HEADER_H, LEFT_BOOK_TAB_W, LOD0_CARD_W, LOD0_SUMMARY_H } = LAYOUT;
+    const { LOD0_CARD_PHASE_SPLIT, LOD0_DIVIDER_SWEEP_END, LOD0_TEXT_START, LOD0_CONCEPT_SLIDE_PX } = ANIM;
+    const cardW = LOD0_CARD_W;
+    const cardH = d.lod0ComputedH ?? LAYOUT.LOD0_CARD_H_MIN;
+
+    d.computedX = d.x;
+    d.computedY = d.y;
+
+    const counterScale = Math.pow(currentZoom, -0.75);
+    grp.attr('transform', `translate(${d.x}, ${d.y}) scale(${counterScale})`);
+    grp.select('.hit-area-dot').attr('r', 40).attr('cx', 0).attr('cy', 0);
+
+    // Phase 1 (t 0→PHASE_SPLIT): 卡片展开，映射到[0,1]
+    const tCard = Math.min(1.0, t / LOD0_CARD_PHASE_SPLIT);
+    const tWidth = tCard < 0.3 ? tCard / 0.3 : 1.0;
+    const tHeight = tCard < 0.3 ? 0.01 : (tCard - 0.3) / 0.7;
+    const currentW = tWidth * cardW;
+    const currentH = tHeight * cardH;
+    const cardX = -currentW / 2;
+    const cardY = -currentH / 2;
+
+    // Phase 2 (t PHASE_SPLIT→1): concept区stagger，映射到[0,1]
+    const tConcept = Math.max(0, (t - LOD0_CARD_PHASE_SPLIT) / (1 - LOD0_CARD_PHASE_SPLIT));
+    const tDivider = Math.min(1.0, tConcept / LOD0_DIVIDER_SWEEP_END);
+    const tConceptText = Math.max(0, (tConcept - LOD0_TEXT_START) / (1 - LOD0_TEXT_START));
+
+    grp.select('.center-dot')
+      .attr('d', 'M 0,-4.5 A 4.5,4.5 0 1,1 0,4.5 A 4.5,4.5 0 1,1 0,-4.5 Z')
+      .attr('fill', stroke)
+      .attr('opacity', Math.max(0, 1.0 - tHeight * 2.5))
+      .style('filter', 'none');
+
+    if (tHeight > 0.01) {
+      grp.select('.scroll-axis-top')
+        .style('display', null)
+        .attr('x1', cardX).attr('y1', cardY)
+        .attr('x2', cardX + currentW).attr('y2', cardY)
+        .attr('stroke', stroke).attr('stroke-width', 2.2).attr('opacity', tHeight);
+      grp.select('.scroll-axis-bottom')
+        .style('display', null)
+        .attr('x1', cardX).attr('y1', cardY + currentH)
+        .attr('x2', cardX + currentW).attr('y2', cardY + currentH)
+        .attr('stroke', stroke).attr('stroke-width', 2.2).attr('opacity', tHeight);
+    }
+
+    grp.select('.scroll-card-body')
+      .style('display', null)
+      .attr('x', cardX).attr('y', cardY)
+      .attr('width', currentW).attr('height', currentH)
+      .attr('stroke', stroke).attr('stroke-width', 0.8)
+      .attr('opacity', tWidth)
+      .style('filter', `drop-shadow(0 0 ${tWidth * 8}px ${stroke}22)`);
+
+    grp.select('.scroll-header-bg')
+      .style('display', null)
+      .attr('x', cardX + 0.5).attr('y', cardY + 0.5)
+      .attr('width', Math.max(0, currentW - 1.0))
+      .attr('height', Math.min(HEADER_H, currentH))
+      .attr('opacity', tWidth * 0.9);
+
+    if (currentH > HEADER_H) {
+      grp.select('.scroll-body-stripes')
+        .style('display', null)
+        .attr('x', cardX + 0.5).attr('y', cardY + HEADER_H)
+        .attr('width', Math.max(0, currentW - 1.0))
+        .attr('height', Math.max(0, currentH - HEADER_H - 0.5))
+        .attr('opacity', tWidth);
+      grp.select('.scroll-mid-divider')
+        .style('display', null)
+        .attr('x1', cardX).attr('y1', cardY + HEADER_H)
+        .attr('x2', cardX + currentW).attr('y2', cardY + HEADER_H)
+        .attr('stroke', stroke).attr('opacity', tWidth * 0.35);
+    }
+
+    if (currentH >= 40) {
+      const tabHeight = 75;
+      const tabY = cardY + 10;
+      grp.select('.scroll-left-book-tab')
+        .style('display', null)
+        .attr('d', `M ${cardX},${tabY} L ${cardX - LEFT_BOOK_TAB_W},${tabY + 3} L ${cardX - LEFT_BOOK_TAB_W},${tabY + tabHeight - 7} L ${cardX},${tabY + tabHeight} Z`)
+        .attr('fill', color).attr('opacity', tWidth);
+      grp.select('.scroll-left-tab-text')
+        .style('display', null)
+        .attr('transform', `translate(${cardX - LEFT_BOOK_TAB_W + 11}, ${tabY + tabHeight / 2 - 2}) rotate(-90)`)
+        .attr('opacity', tWidth);
+    }
+
+    if (tCard > 0.7) {
+      const fadeT = (tCard - 0.7) / 0.3;
+      grp.select('.scroll-content-fo')
+        .style('display', null)
+        .attr('x', cardX).attr('y', cardY)
+        .attr('width', currentW)
+        .attr('height', Math.min(HEADER_H + LOD0_SUMMARY_H, currentH))
+        .attr('opacity', fadeT);
+      grp.select('.lod1-tags-box').style('display', 'none');
+      grp.select('.lod0-tags-box').style('display', 'flex');
+    }
+
+    const conceptY = cardY + HEADER_H + LOD0_SUMMARY_H;
+    const conceptH = currentH - HEADER_H - LOD0_SUMMARY_H;
+    if (tConcept > 0 && conceptH > 0) {
+      const slideY = (1 - tConceptText) * LOD0_CONCEPT_SLIDE_PX;
+      grp.select('.lod0-concept-fo')
+        .style('display', null)
+        .attr('x', cardX)
+        .attr('y', conceptY + slideY)
+        .attr('width', currentW)
+        .attr('height', conceptH)
+        .attr('opacity', tConceptText);
+
+      grp.select('.lod0-concept-fo').select('.lod0-divider-line')
+        .style('transform', `scaleX(${tDivider})`)
+        .style('transform-origin', 'left center');
+    }
+  }
+
+
+
+  function buildRenderList(nodes, edges, zoomRef, focusState, settings) {
+    const { k, x: tx, y: ty } = zoomRef.current ?? { k: 1, x: 0, y: 0 };
+    const inFocus = focusState.mode === 'focus';
+    const focusVisibleIds = focusState.focusVisibleIds;
+    const focusHopMap = focusState.focusHopMap ?? {};
+    const focusTreeEdgeIds = focusState.focusTreeEdgeIds;
+
+    const VIEWPORT_PADDING = 600; // world-space padding，抵消counterscale放大的card
+
+    const visibleNodeIds = new Set();
+    const nodeLodMap = new Map();
+
+    nodes.forEach(d => {
+      if (inFocus) {
+        // focus模式：可见性完全由focusVisibleIds决定，跳过viewport culling
+        if (!focusVisibleIds || !focusVisibleIds.has(d.id)) return;
+      } else {
+        // normal模式：weight clip
+        const currentWeight = d.weight ?? 1.0;
+        const clipThreshold = 0.06 / (0.3 + currentWeight * 0.7);
+        if (k < clipThreshold) return;
+
+        // viewport AABB culling（用d.x/d.y世界坐标，忽略噪声偏移——噪声幅度远小于padding）
+        const sx = d.x * k + tx;
+        const sy = d.y * k + ty;
+        if (sx < -VIEWPORT_PADDING * k || sx > FULL_WIDTH + VIEWPORT_PADDING * k ||
+          sy < -VIEWPORT_PADDING * k || sy > HEIGHT + VIEWPORT_PADDING * k) return;
+      }
+
+      visibleNodeIds.add(d.id);
+
+      // 计算LOD
+      const nodeWeight = d.weight ?? 1.0;
+      const effectiveZoom = k * (0.4 + nodeWeight * 0.8);
+      let lod = computeNodeLOD(effectiveZoom);
+
+      if (inFocus && d.id in focusHopMap) {
+        const hop = focusHopMap[d.id];
+        if (hop === 0) lod = 'lod0';
+        else if (hop === 1) lod = 'lod2';
+        else if (hop === 2) lod = 'lod3';
+        else lod = 'lod4';
+      }
+
+      nodeLodMap.set(d.id, lod);
+    });
+
+    // 边过滤：两端都可见，focus模式额外要求是treeEdge
+    const visibleEdgeIds = new Set();
+    edges.forEach(e => {
+      const sid = e.source?.id ?? e.sourceId;
+      const tid = e.target?.id ?? e.targetId;
+      if (!visibleNodeIds.has(sid) || !visibleNodeIds.has(tid)) return;
+      if (inFocus && focusTreeEdgeIds && !focusTreeEdgeIds.has(e.id)) return;
+      visibleEdgeIds.add(e.id);
+    });
+
+    return { visibleNodeIds, visibleEdgeIds, nodeLodMap, currentZoom: k };
+  }
+
+  function tickGraph(g, nodes, zoomRef, nodeAnimsRef, nodeHoversRef, selectedNodeIds, ts, focusState, renderList) {
+    const { visibleNodeIds, visibleEdgeIds, nodeLodMap, currentZoom } = renderList;
+    const counterScale = Math.pow(currentZoom, -0.75);
+    const inFocus = focusState.mode === 'focus';
+    const focusNodeCoords = focusState.focusNodeCoords;
+    const focusNodeId = focusState.focusNodeId;
+
+    g.selectAll('.node').each(function (d) {
+      const grp = d3.select(this);
+
+      if (!visibleNodeIds.has(d.id)) {
+        grp.style('display', 'none');
+        return;
+      }
+      grp.style('display', null);
+
+      if (inFocus && focusNodeCoords[d.id]) {
+        const anim = focusState.focusAnimCoords;
+        const target = focusNodeCoords[d.id];
+        const cur = anim[d.id] ?? { x: d.x, y: d.y, startTime: 0 };
+        // stagger：还没到该节点的动画开始时间，保持原地不动
+        if (performance.now() < (cur.startTime ?? 0)) return;
+        const speed = focusState.lerpSpeed;
+        cur.x += (target.x - cur.x) * speed;
+        cur.y += (target.y - cur.y) * speed;
+        anim[d.id] = cur;
+        d.x = cur.x;
+        d.y = cur.y;
+      }
+
+      if (!nodeAnimsRef.current[d.id]) {
+        nodeAnimsRef.current[d.id] = { lod1: 0, lod2: 0, hoverT: 0 };
+      }
+      const anim = nodeAnimsRef.current[d.id];
+
+      const isHovered = nodeHoversRef.current[d.id] ?? false;
+      anim.hoverT = isHovered
+        ? Math.min(1.0, anim.hoverT + ANIM.HOVER_SPEED)
+        : Math.max(0.0, anim.hoverT - ANIM.HOVER_SPEED);
+
+      const isSelected = selectedNodeIds.has(d.id);
+      const color = TYPE_COLOR[d.type] ?? '#7b8cff';
+      const stroke = isSelected ? '#ffcfb0' : color;
+
+      const lod = nodeLodMap.get(d.id) ?? 'lod4';
+
+      hideAll(grp);
+
+      if (lod === 'lod0') applyLOD0(grp, d, anim, stroke, color, currentZoom);
+      else if (lod === 'lod4') applyLOD4(grp, d, anim, stroke, ts, inFocus);
+      else if (lod === 'lod3') applyLOD3(grp, d, anim, stroke, ts, counterScale, inFocus);
+      else if (lod === 'lod2') applyLOD2(grp, d, anim, stroke, ts, counterScale);
+      else applyLOD1(grp, d, anim, stroke, color, currentZoom);
+
+      // PROBE: fixed节点渲染后对比bound data和DOM transform
+      if (d.mobility === 'fixed') {
+        if (!window.__fixedProbe) window.__fixedProbe = { count: {}, lastX: {}, lastY: {} };
+        const p = window.__fixedProbe;
+        const cnt = p.count[d.id] || 0;
+        const dx = d.x?.toFixed(1);
+        const dy = d.y?.toFixed(1);
+        if (cnt < 3 && (dx !== p.lastX[d.id] || dy !== p.lastY[d.id])) {
+          p.count[d.id] = cnt + 1;
+          p.lastX[d.id] = dx;
+          p.lastY[d.id] = dy;
+          const domTransform = grp.attr('transform');
+          console.log(`[PROBE] fixed ${d.id}  d.x=${dx} d.y=${dy}  DOM=${domTransform}  (${cnt + 1}/3)`);
+        }
+      }
+    });
+
+    g.selectAll('.edge')
+      .style('display', d => visibleEdgeIds.has(d.id) ? null : 'none')
+      .attr('x1', d => d.source.computedX ?? d.source.x)
+      .attr('y1', d => d.source.computedY ?? d.source.y)
+      .attr('x2', d => d.target.computedX ?? d.target.x)
+      .attr('y2', d => d.target.computedY ?? d.target.y);
+  }
+
+  // 3. 数据驱动：DOM 树的装配与防 Clip 优化 (原汁原味还原)
+  useEffect(() => {
+    if (!gRef.current || nodes.length === 0) return;
+    const g = d3.select(gRef.current);
+
+    // 建立线网络
+    const edgeData = edges.map(e => ({
+      ...e,
+      source: nodes.find(n => n.id === e.sourceId),
+      target: nodes.find(n => n.id === e.targetId),
+    })).filter(e => e.source && e.target);
+
+    g.selectAll('.edge')
+      .data(edgeData, d => d.id)
+      .join('line')
+      .attr('class', 'edge')
+      .attr('stroke', '#ffffff0e')
+      .attr('stroke-width', 1);
+
+    // 建立卡片核心实体
+    g.selectAll('.node')
+      .data(nodes, d => d.id)
+      .join(enter => {
+        const grp = enter.append('g')
+          .attr('class', 'node')
+          .style('cursor', 'pointer')
+          .on('mousedown', (event, d) => {
+            if (!event.altKey) return;
+            event.stopPropagation();
+            event.preventDefault();
+            const { mode, selectedNodeIds, nodes } = useStore.getState();
+            if (mode === 'focus') return;
+            const inSelection = selectedNodeIds.has(d.id) && selectedNodeIds.size > 1;
+            // 压栈：记录拖动前全量状态 + 被拖节点ID列表
+            const dragNodeIds = (inSelection
+              ? nodes.filter(n => selectedNodeIds.has(n.id))
+              : [d]).map(n => n.id);
+            useStore.getState().pushSnapshot('drag', { draggedNodeIds: dragNodeIds, startPending: false, alpha: simRef.current?.alpha() ?? 0 });
+            const dragNodes = inSelection
+              ? nodes.filter(n => selectedNodeIds.has(n.id) && n.mobility !== 'fixed')
+              : (d.mobility === 'fixed' ? [d] : [d]);
+            dragStateRef.current = {
+              nodeId: d.id,
+              nodes: dragNodes,
+              startX: event.clientX,
+              startY: event.clientY,
+              startPositions: dragNodes.map(n => ({ id: n.id, x: n.x, y: n.y })),
+              moved: false,
+              altDrag: true,
+              isFixed: !inSelection && d.mobility === 'fixed',
+            };
+            d3.select(svgRef.current).style('cursor', 'grabbing');
+          })
+          .on('click', (event, d) => {
+            event.stopPropagation();
+            if (event.altKey) return;
+            if (dragStateRef.current?.moved) return;
+            if (svgRef.current?._dragJustEnded) return;
+            const { refEditNodeId, setRefEditNode } = useStore.getState();
+            if (refEditNodeId) { setRefEditNode(null); return; }
+
+            const { mode, focusNodeId, settings, nodes, edges, enterFocus, exitFocus, toggleSelectNode, clearSelection } = useStore.getState();
+
+            if (event.ctrlKey || event.metaKey) {
+              toggleSelectNode(d.id);
+              return;
+            }
+
+            if (mode === 'focus' && focusNodeId === d.id) {
+              exitFocus();
+              return;
+            }
+            if (mode !== 'focus' && svgRef.current) {
+              const vt = d3.zoomTransform(svgRef.current);
+              originalCoordsRef.current = { __viewport: { k: vt.k, x: vt.x, y: vt.y } };
+              nodes.forEach(n => { originalCoordsRef.current[n.id] = { x: n.x, y: n.y }; });
+            }
+            clearSelection();
+            enterFocus(d.id);
+            const visibleIds = computeFocusVisible(d.id, edges, settings.focusHops);
+            runFocusForceRef.current?.(d.id, visibleIds, nodes, edges);
+          });
+
+        // 中心点
+        grp.append('path')
+          .attr('class', 'center-dot');
+
+        // LOD3：点正上方文字，跟grp一起动
+        grp.append('text')
+          .attr('class', 'lod3-label')
+          .attr('text-anchor', 'middle')
+          .attr('fill', '#c3c3e6')
+          .attr('font-size', '13px')
+          .attr('font-family', 'monospace')
+          .style('pointer-events', 'none')
+          .style('display', 'none');
+
+        // LOD2：左侧标题容器FO，overflow hidden，从右往左展开
+        const lod2TitleFo = grp.append('foreignObject')
+          .attr('class', 'lod2-title-fo')
+          .style('overflow', 'hidden')
+          .style('display', 'none')
+          .on('mouseenter', function (event, d) { nodeHoversRef.current[d.id] = true; })
+          .on('mouseleave', function (event, d) { nodeHoversRef.current[d.id] = false; });
+
+        const lod2TitleInner = lod2TitleFo.append('xhtml:div')
+          .style('position', 'relative')
+          .style('width', '100%')
+          .style('height', '100%')
+          .style('overflow', 'hidden')
+          .style('display', 'flex')
+          .style('align-items', 'center')
+          .style('justify-content', 'flex-end');
+
+        lod2TitleInner.append('xhtml:span')
+          .attr('class', 'lod2-title-span')
+          .style('color', '#ffffff')
+          .style('font-size', '15px')
+          .style('font-weight', 'bold')
+          .style('font-family', 'monospace')
+          .style('white-space', 'nowrap')
+          .style('padding-right', '8px')
+          .text(d => d.name ?? '');
+
+        // LOD2：标题下划线
+        grp.append('line')
+          .attr('class', 'lod2-title-underline')
+          .style('display', 'none');
+
+        // LOD2 Hover右侧摘要舱
+        grp.append('rect')
+          .attr('class', 'lod2-hover-bg')
+          .attr('fill', '#07070fdd')
+          .attr('rx', 2)
+          .style('display', 'none');
+
+        grp.append('rect')
+          .attr('class', 'lod2-hover-stripes')
+          .attr('fill', 'url(#book-card-stripes)')
+          .attr('rx', 2)
+          .style('display', 'none');
+
+        grp.append('rect')
+          .attr('class', 'lod2-hover-border')
+          .attr('fill', 'none')
+          .attr('rx', 2)
+          .style('display', 'none');
+
+        const lod2HoverFo = grp.append('foreignObject')
+          .attr('class', 'lod2-hover-fo')
+          .style('pointer-events', 'none')
+          .style('display', 'none');
+
+        lod2HoverFo.append('xhtml:div')
+          .style('width', '100%')
+          .style('height', '100%')
+          .style('box-sizing', 'border-box')
+          .style('padding', '8px 12px')
+          .style('display', 'flex')
+          .style('align-items', 'flex-start')
+          .style('color', '#bac0db')
+          .style('font-size', '11.5px')
+          .style('font-family', 'monospace')
+          .style('line-height', '1.45')
+          .style('overflow', 'hidden')
+          .style('word-break', 'break-word')
+          .text(d => d.summary ?? '');
+
+        // LOD1大卡片
+        grp.append('rect')
+          .attr('class', 'scroll-card-body')
+          .attr('fill', '#07070f')
+          .style('display', 'none');
+
+        grp.append('rect')
+          .attr('class', 'scroll-header-bg')
+          .attr('fill', '#111124f5')
+          .style('display', 'none');
+
+        grp.append('rect')
+          .attr('class', 'scroll-body-stripes')
+          .attr('fill', 'url(#book-card-stripes)')
+          .style('display', 'none');
+
+        grp.append('line').attr('class', 'scroll-mid-divider').style('display', 'none');
+        grp.append('line').attr('class', 'scroll-axis-top').style('display', 'none');
+        grp.append('line').attr('class', 'scroll-axis-bottom').style('display', 'none');
+
+        grp.append('path')
+          .attr('class', 'scroll-left-book-tab')
+          .style('display', 'none');
+
+        grp.append('text')
+          .attr('class', 'scroll-left-tab-text')
+          .attr('fill', '#07070f')
+          .attr('font-size', '11px')
+          .attr('font-weight', '900')
+          .attr('font-family', 'monospace')
+          .attr('text-anchor', 'middle')
+          .style('letter-spacing', '0.5px')
+          .style('display', 'none')
+          .text(d => (d.type ?? 'NODE').toUpperCase());
+
+        const contentFo = grp.append('foreignObject')
+          .attr('class', 'scroll-content-fo')
+          .style('pointer-events', 'none')
+          .style('display', 'none');
+
+        const layout = contentFo.append('xhtml:div')
+          .style('width', '100%')
+          .style('height', '100%')
+          .style('box-sizing', 'border-box')
+          .style('display', 'flex')
+          .style('flex-direction', 'column')
+          .style('pointer-events', 'auto');
+
+        const headerRow = layout.append('xhtml:div')
+          .style('box-sizing', 'border-box')
+          .style('height', `${HEADER_H}px`)
+          .style('padding', '0 12px')
+          .style('display', 'flex')
+          .style('align-items', 'center')
+          .style('background', 'linear-gradient(35deg, #2a2a52f5 0%, #171736f5 30%, #0d0d21eb 70%, #070712eb 100%)');
+
+        headerRow.append('xhtml:div')
+          .style('width', '60%')
+          .style('color', '#ffffff')
+          .style('font-size', '15px')
+          .style('font-weight', 'bold')
+          .style('font-family', 'monospace')
+          .style('white-space', 'nowrap')
+          .style('overflow', 'hidden')
+          .style('text-overflow', 'ellipsis')
+          .text(d => d.name);
+
+        // LOD1 tags: JS预算110px — 必须保留，CSS overflow无法区分LOD0/LOD1因为DOM节点数在构建时定死
+        const tagsBox = headerRow.append('xhtml:div')
+          .attr('class', 'lod1-tags-box')
+          .style('width', '40%')
+          .style('display', 'flex')
+          .style('justify-content', 'flex-end')
+          .style('gap', '4px')
+          .style('overflow', 'hidden');
+
+        function buildTags(container, rawTags, budget) {
+          let accW = 0;
+          for (let i = 0; i < rawTags.length; i++) {
+            const tagString = rawTags[i].trim();
+            if (!tagString) continue;
+            const estW = (tagString.length * 5.2) + 8;
+            if (accW + estW > budget) break;
+            accW += estW + 4;
+            container.append('xhtml:span')
+              .style('color', '#a78bfa')
+              .style('font-size', '8.5px')
+              .style('font-family', 'monospace')
+              .style('background', '#a78bfa12')
+              .style('padding', '1px 4px')
+              .style('border', '1px solid #a78bfa22')
+              .style('border-radius', '2px')
+              .text(tagString);
+          }
+        }
+
+        tagsBox.each(function (d) {
+          buildTags(d3.select(this), d.tags ? d.tags.split(',') : [], 110);
+        });
+
+        // LOD0 tags: 更宽预算190px，LOD0卡片header有208px可用，隐藏直到applyLOD0切换
+        const tagsBoxLod0 = headerRow.append('xhtml:div')
+          .attr('class', 'lod0-tags-box')
+          .style('width', '40%')
+          .style('display', 'none')
+          .style('justify-content', 'flex-end')
+          .style('gap', '4px')
+          .style('overflow', 'hidden');
+
+        tagsBoxLod0.each(function (d) {
+          buildTags(d3.select(this), d.tags ? d.tags.split(',') : [], 190);
+        });
+
+        layout.append('xhtml:div')
+          .attr('class', 'lod0-summary-inner')
+          .style('color', '#bac0db')
+          .style('font-size', '12px')
+          .style('font-family', 'monospace')
+          .style('line-height', '1.55')
+          .style('box-sizing', 'border-box')
+          .style('padding', '14px 16px 16px 16px')
+          .style('overflow', 'hidden')
+          .text(d => d.summary);
+
+        // LOD0专用：分割线 + concept段，正常LOD1下通过lod0-concept-fo隐藏不影响渲染
+        const conceptFo = grp.append('foreignObject')
+          .attr('class', 'lod0-concept-fo')
+          .style('pointer-events', 'none')
+          .style('display', 'none');
+
+        const conceptLayout = conceptFo.append('xhtml:div')
+          .style('width', '100%')
+          .style('height', '100%')
+          .style('box-sizing', 'border-box')
+          .style('display', 'flex')
+          .style('flex-direction', 'column');
+
+        conceptLayout.append('xhtml:div')
+          .attr('class', 'lod0-divider-line')
+          .style('height', '1px')
+          .style('background', 'linear-gradient(90deg, transparent, #ffffff18, transparent)')
+          .style('margin', '0 16px');
+
+        conceptLayout.append('xhtml:div')
+          .style('color', '#8a90b0')
+          .style('font-size', '11.5px')
+          .style('font-family', 'monospace')
+          .style('line-height', '1.6')
+          .style('box-sizing', 'border-box')
+          .style('padding', '12px 16px 16px 16px')
+          .style('overflow', 'hidden')
+          .text(d => d.concept ?? '');
+
+        // hit area最后渲染，在最顶层，覆盖所有元素捕获鼠标
+        grp.append('circle')
+          .attr('class', 'hit-area-dot')
+          .attr('r', 20)
+          .attr('fill', 'transparent')
+          .attr('stroke', 'none')
+          .on('mouseenter', function (event, d) { nodeHoversRef.current[d.id] = true; })
+          .on('mouseleave', function (event, d) { nodeHoversRef.current[d.id] = false; });
+
+        return grp;
+      });
+  }, [nodes, edges]);
+
+  useEffect(() => {
+    runFocusForceRef.current = (focusNodeId, visibleIds, nodes, edges) => {
+      focusVisibleIdsRef.current = visibleIds;
+      const focusNode = nodes.find(n => n.id === focusNodeId);
+      if (!focusNode) return;
+
+      const { settings } = useStore.getState();
+      const hopRadiusX = settings.hopRadiusX ?? FOCUS.HOP_RADIUS_X;
+      const hopRadiusY = settings.hopRadiusY ?? FOCUS.HOP_RADIUS_Y;
+      const nodeWeightInfluence = settings.nodeWeightInfluence ?? FOCUS.NODE_WEIGHT_INFLUENCE;
+      const edgeWeightInfluence = settings.edgeWeightInfluence ?? FOCUS.EDGE_WEIGHT_INFLUENCE;
+
+      const nodeMap = Object.fromEntries(nodes.map(n => [n.id, n]));
+
+      // 建立邻接表，保留边的weight
+      const adjMap = {};
+      edges.forEach(e => {
+        if (!adjMap[e.sourceId]) adjMap[e.sourceId] = [];
+        if (!adjMap[e.targetId]) adjMap[e.targetId] = [];
+        const ew = e.weight ?? 1.0;
+        adjMap[e.sourceId].push({ id: e.targetId, edgeWeight: ew });
+        adjMap[e.targetId].push({ id: e.sourceId, edgeWeight: ew });
+      });
+
+      // Dijkstra，cost = 1/edgeWeight，等cost时选pathWeight最大的
+      const dist = { [focusNodeId]: 0 };
+      const pathWeight = { [focusNodeId]: nodeMap[focusNodeId]?.weight ?? 1.0 };
+      const parent = { [focusNodeId]: null };
+      const visited = new Set();
+      const queue = [{ id: focusNodeId, cost: 0 }];
+
+      while (queue.length > 0) {
+        queue.sort((a, b) => a.cost - b.cost);
+        const { id: cur, cost: curCost } = queue.shift();
+        if (visited.has(cur)) continue;
+        visited.add(cur);
+
+        (adjMap[cur] ?? []).forEach(({ id: nbr, edgeWeight }) => {
+          if (!visibleIds.has(nbr)) return;
+          const edgeCost = 1 / (edgeWeight * edgeWeightInfluence + 0.001);
+          const newCost = curCost + edgeCost;
+          const nbrNodeW = nodeMap[nbr]?.weight ?? 1.0;
+          const newPathW = pathWeight[cur] + nbrNodeW * nodeWeightInfluence;
+
+          if (!(nbr in dist) || newCost < dist[nbr] || (newCost === dist[nbr] && newPathW > pathWeight[nbr])) {
+            dist[nbr] = newCost;
+            pathWeight[nbr] = newPathW;
+            parent[nbr] = cur;
+            queue.push({ id: nbr, cost: newCost });
+          }
+        });
+      }
+
+      // 从parent关系建最短路径树，记录每个节点的深度和子树
+      const children = {};
+      Object.keys(parent).forEach(id => {
+        if (parent[id] === null) return;
+        if (!children[parent[id]]) children[parent[id]] = [];
+        children[parent[id]].push(id);
+      });
+
+      const hopMap = {};
+      const computeHop = (id, hop) => {
+        hopMap[id] = hop;
+        (children[id] ?? []).forEach(c => computeHop(c, hop + 1));
+      };
+      computeHop(focusNodeId, 0);
+
+      // 计算每个节点的子树权重（用于扇区分配）
+      const subtreeWeight = {};
+      const A = FOCUS.SUBTREE_SELF_WEIGHT;
+      const B = FOCUS.SUBTREE_DECAY;
+
+      const computeSubtreeWeight = (id) => {
+        const nw = nodeMap[id]?.weight ?? 1.0;
+        const childrenW = (children[id] ?? []).reduce((sum, c) => sum + computeSubtreeWeight(c) * B, 0);
+        subtreeWeight[id] = nw * A + childrenW;
+        return subtreeWeight[id];
+      };
+      computeSubtreeWeight(focusNodeId);
+
+      // 递归布局：每个节点在父节点分配的扇区内居中，子节点在扇区内按子树权重分配
+      const coords = {};
+      // 用进入focus前的原始坐标作anchor，避免lerp污染导致反复切换时anchor漂移
+      const anchorOriginal = originalCoordsRef.current[focusNodeId];
+      const anchorX = anchorOriginal ? anchorOriginal.x : focusNode.x;
+      const anchorY = anchorOriginal ? anchorOriginal.y : focusNode.y;
+
+      // 任何非root节点向其children分配的扇形角度上限，防止大权重节点的children无限铺开
+      const MAX_CHILD_SPAN = FOCUS.MAX_CHILD_SPAN;
+
+      const layoutNode = (id, depth, angleStart, angleEnd) => {
+        const midAngle = (angleStart + angleEnd) / 2;
+        if (id === focusNodeId) {
+          coords[id] = { x: anchorX, y: anchorY };
+        } else {
+          coords[id] = {
+            x: anchorX + depth * hopRadiusX * Math.cos(midAngle),
+            y: anchorY + depth * hopRadiusY * Math.sin(midAngle),
+          };
+        }
+
+        const kids = children[id] ?? [];
+        if (kids.length === 0) return;
+
+        // root (depth=0) 的children绕整圆展开；其他节点cap到MAX_CHILD_SPAN，以midAngle居中
+        const ownSpan = angleEnd - angleStart;
+        const childrenSpan = depth === 0 ? ownSpan : Math.min(ownSpan, MAX_CHILD_SPAN);
+        const childStart = midAngle - childrenSpan / 2;
+
+        // 按kid当前相对parent的原始角度排序——parent也必须用原始坐标，否则depth>1时坐标系不一致导致角度反向
+        const parentOriginal = originalCoordsRef.current[id] ?? nodeMap[id];
+        const sortedKids = [...kids].sort((a, b) => {
+          const na = originalCoordsRef.current[a] ?? nodeMap[a];
+          const nb = originalCoordsRef.current[b] ?? nodeMap[b];
+          const angleA = Math.atan2((na?.y ?? 0) - (parentOriginal?.y ?? 0), (na?.x ?? 0) - (parentOriginal?.x ?? 0));
+          const angleB = Math.atan2((nb?.y ?? 0) - (parentOriginal?.y ?? 0), (nb?.x ?? 0) - (parentOriginal?.x ?? 0));
+          // 相对midAngle的角度差，让分配从最接近childStart的方向开始
+          const da = ((angleA - childStart) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+          const db = ((angleB - childStart) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+          return da - db;
+        });
+
+        const totalW = sortedKids.reduce((s, c) => s + subtreeWeight[c], 0);
+        let cursor = childStart;
+        sortedKids.forEach(kid => {
+          const slice = (subtreeWeight[kid] / totalW) * childrenSpan;
+          layoutNode(kid, depth + 1, cursor, cursor + slice);
+          cursor += slice;
+        });
+      };
+
+      layoutNode(focusNodeId, 0, -Math.PI, Math.PI);
+
+      // 从parent表提取Dijkstra最短路径树上的边，focus mode只渲染这些
+      const treeEdgeIds = new Set();
+      edges.forEach(e => {
+        if (parent[e.targetId] === e.sourceId || parent[e.sourceId] === e.targetId) {
+          treeEdgeIds.add(e.id);
+        }
+      });
+
+      // originalCoordsRef已在click handler里写入（mode还是normal时），这里不再重复
+      const now = performance.now();
+      focusAnimCoordsRef.current = {};
+      nodes.forEach(n => {
+        if (coords[n.id]) {
+          const hop = hopMap[n.id] ?? 0;
+          focusAnimCoordsRef.current[n.id] = {
+            x: n.x,
+            y: n.y,
+            startTime: now + hop * FOCUS.HOP_ANIM_DELAY_MS,
+          };
+        }
+      });
+
+
+      useStore.getState().setFocusNodeCoords(coords);
+      useStore.getState().setFocusHopMap(hopMap);
+      useStore.getState().setFocusTreeEdgeIds(treeEdgeIds);
+
+      if (zoomInstanceRef.current && svgRef.current) {
+        const targetK = 1.2;
+        const cx = svgWidthRef.current / 2;
+        const tx = cx - targetK * anchorX;
+        const ty = HEIGHT / 2 - targetK * anchorY;
+        d3.select(svgRef.current).transition().duration(600)
+          .call(zoomInstanceRef.current.transform, d3.zoomIdentity.translate(tx, ty).scale(targetK));
+      }
+    };
+  }, []);
+
+  // 全局底层多阶网格与斜纹 Pattern 注入 (原样搬运)
+  useEffect(() => {
+    if (!svgRef.current) return;
+    const svg = d3.select(svgRef.current);
+
+    svg.select('defs').remove();
+    const defs = svg.append('defs');
+
+    const stripePattern = defs.append('pattern')
+      .attr('id', 'book-card-stripes')
+      .attr('patternUnits', 'userSpaceOnUse')
+      .attr('width', 9)
+      .attr('height', 9);
+    stripePattern.append('path')
+      .attr('d', 'M-2,2 L2,-2 M0,9 L9,0 M7,11 L11,7')
+      .attr('stroke', '#ffffff')
+      .attr('stroke-width', 0.8)
+      .attr('opacity', 0.045);
+
+    const gridG = svg.insert('g', ':first-child').attr('class', 'grid-layer');
+    const LEVELS = [
+      { id: 'grid-0', size: 3000, r: 1.8 },
+      { id: 'grid-1', size: 750, r: 1.8 },
+      { id: 'grid-2', size: 180, r: 1.8 },
+      { id: 'grid-3', size: 45, r: 1.8 },
+    ];
+
+    LEVELS.forEach(({ id, size, r }) => {
+      const pat = defs.append('pattern')
+        .attr('id', id)
+        .attr('patternUnits', 'userSpaceOnUse')
+        .attr('x', 0).attr('y', 0)
+        .attr('width', size).attr('height', size);
+      pat.append('circle')
+        .attr('cx', 0).attr('cy', 0)
+        .attr('r', r)
+        .attr('fill', '#ffffff');
+
+      gridG.append('rect')
+        .attr('class', `${id}-rect`)
+        .attr('width', FULL_WIDTH).attr('height', HEIGHT)
+        .attr('fill', `url(#${id})`)
+        .attr('opacity', 0);
+    });
+
+    updateGrid(d3.zoomIdentity);
+  }, []);
+
+  // 4. 自主高频时间脉冲驱动 (统一接管所有物理渲染)
+  useEffect(() => {
+    let animFrame;
+    let prevAlpha = 1; // 上一帧alpha，用于边沿检测（初始>0.005避免首帧误触发）
+    const tick = (t) => {
+      const timestamps = fpsTimestamps.current;
+      timestamps.push(t);
+      if (timestamps.length > 60) timestamps.shift();
+      if (fpsRef.current && timestamps.length > 1) {
+        const avgFps = (timestamps.length - 1) * 1000 / (timestamps[timestamps.length - 1] - timestamps[0]);
+        const frameDelta = t - timestamps[timestamps.length - 2];
+        fpsRef.current.textContent = `${frameDelta.toFixed(1)}ms   avg ${avgFps.toFixed(1)}fps`;
+      }
+      if (simRef.current) {
+        // 暴露simRef给store的undo/redo使用
+        window.__simRef = simRef;
+        const draggingId = dragStateRef.current?.nodeId;
+        nodes.forEach(n => {
+          if (n.id === draggingId) return;
+          const isDragging = dragStateRef.current?.nodes?.some(dn => dn.id === n.id);
+          if (n.mobility === 'fixed' || isDragging) {
+            // DEBUG: 记录fixed节点被pin时的坐标
+            if (n.mobility === 'fixed' && (n.fx !== n.x || n.fy !== n.y)) {
+              console.log('[tick] pin fixed节点:', n.id, 'x=', n.x?.toFixed(1), 'y=', n.y?.toFixed(1), '旧fx=', n.fx?.toFixed(1), '旧fy=', n.fy?.toFixed(1));
+            }
+            n.fx = n.x; n.fy = n.y;
+          } else {
+            n.fx = null; n.fy = null;
+            if (n.mobility === 'preference' && n.refx != null && n.refy != null) {
+              const strength = n.refStrength ?? 0.3;
+              const alpha = simRef.current.alpha();
+              n.vx = (n.vx ?? 0) + (n.refx - n.x) * strength * alpha;
+              n.vy = (n.vy ?? 0) + (n.refy - n.y) * strength * alpha;
+            }
+          }
+        });
+        simRef.current.tick();
+        // 力学收敛检测：边沿触发——alpha跨越阈值时，找最后一个未收敛的力学action并finalize
+        const currentAlpha = simRef.current.alpha();
+        if (prevAlpha >= 0.005 && currentAlpha < 0.005) {
+          const { undoStack, _FORCE_ACTION_TYPES } = useStore.getState();
+          // 从栈顶向下找最后一个simUnsettled===true的力学action
+          let targetIdx = -1;
+          for (let i = undoStack.length - 1; i >= 0; i--) {
+            const a = undoStack[i];
+            if (_FORCE_ACTION_TYPES.includes(a.type) && a.simUnsettled) {
+              targetIdx = i;
+              break;
+            }
+          }
+          if (targetIdx >= 0) {
+            console.log('[tick] 收敛 alpha=', currentAlpha, '→ finalize action idx=', targetIdx, 'type=', undoStack[targetIdx].type);
+            simRef.current.stop();
+            useStore.getState().recordRedoState({ finalize: true });
+          } else {
+            console.warn('[tick] 收敛但undoStack中没有simUnsettled的力学action，跳过');
+          }
+        }
+        prevAlpha = currentAlpha;
+        if (fpsRef.current) {
+          const alpha = simRef.current.alpha().toFixed(4);
+          fpsRef.current._alphaText = `α=${alpha}`;
+        }
+      }
+
+      if (gRef.current && nodes.length > 0) {
+        const { mode, focusNodeId, focusNodeCoords, focusHopMap, focusTreeEdgeIds, edges, settings, selectedNodeIds } = useStore.getState();
+        // 退出focus时恢复原始坐标，清空动画层
+        if (mode !== 'focus') {
+          if (Object.keys(focusAnimCoordsRef.current).length > 0) {
+            nodes.forEach(n => {
+              const orig = originalCoordsRef.current[n.id];
+              if (orig) { n.x = orig.x; n.y = orig.y; }
+            });
+            // 退出focus时同步reset viewport，和坐标恢复在同一帧触发
+            if (zoomInstanceRef.current && svgRef.current) {
+              const savedId = exitFocusTargetRef.current;
+              const origNode = savedId ? originalCoordsRef.current[savedId] : null;
+              const vp = originalCoordsRef.current.__viewport;
+              // 退出后centering on刚才focused的节点，保持进入前的缩放级别
+              if (origNode) {
+                const k = vp ? vp.k : 1;
+                const cx = svgWidthRef.current / 2;
+                const tx = cx - k * origNode.x;
+                const ty = HEIGHT / 2 - k * origNode.y;
+                d3.select(svgRef.current).transition().duration(400)
+                  .call(zoomInstanceRef.current.transform, d3.zoomIdentity.translate(tx, ty).scale(k));
+              }
+              exitFocusTargetRef.current = null;
+            }
+          }
+          focusAnimCoordsRef.current = {};
+          originalCoordsRef.current = {};
+          focusVisibleIdsRef.current = null;
+        }
+        const focusState = {
+          mode,
+          focusNodeId,
+          focusVisibleIds: focusVisibleIdsRef.current,
+          focusNodeCoords,
+          focusHopMap,
+          focusTreeEdgeIds,
+          focusAnimCoords: focusAnimCoordsRef.current,
+          lerpSpeed: FOCUS.LERP_SPEED,
+        };
+        const renderList = buildRenderList(nodes, edges, zoomRef, focusState, settings);
+        if (fpsRef.current) {
+          const existing = fpsRef.current.textContent;
+          fpsRef.current.textContent = existing + `  |  nodes:${renderList.visibleNodeIds.size} edges:${renderList.visibleEdgeIds.size}  |  ${fpsRef.current._alphaText ?? ''}`;
+        }
+        tickGraph(
+          d3.select(gRef.current), nodes, zoomRef, nodeAnimsRef, nodeHoversRef, selectedNodeIds, t,
+          focusState, renderList
+        );
+        tickRefEditLayer(d3.select(gRef.current), zoomRef);
+      }
+
+      animFrame = requestAnimationFrame(tick);
+    };
+    animFrame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(animFrame);
+  }, [nodes]);
+
+  useEffect(() => {
+    if (!svgRef.current) return;
+    d3.select(svgRef.current).on('click', (event) => {
+      if (event.ctrlKey || event.metaKey) return;
+      const { mode, focusNodeId, exitFocus, refEditNodeId, setRefEditNode } = useStore.getState();
+      if (refEditNodeId) {
+        if (wasJustDropped()) return;
+        setRefEditNode(null);
+        return;
+      }
+      if (mode === 'focus') {
+        exitFocusTargetRef.current = focusNodeId;
+        exitFocus();
+      }
+    }).on('dblclick', (event) => {
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) return;
+      const { mode, clearSelection } = useStore.getState();
+      if (mode !== 'focus') clearSelection();
+    });
+
+    const onKeyDown = (e) => {
+      // Ctrl+Shift+Z / Ctrl+Y: redo（用code避免Shift影响key的大小写）
+      if (e.ctrlKey && !e.shiftKey && e.code === 'KeyY') {
+        e.preventDefault();
+        useStore.getState().redo();
+        return;
+      }
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyZ') {
+        e.preventDefault();
+        useStore.getState().redo();
+        return;
+      }
+      // Ctrl+Z: undo
+      if (e.ctrlKey && !e.shiftKey && e.code === 'KeyZ') {
+        e.preventDefault();
+        useStore.getState().undo();
+        return;
+      }
+      if (e.key === 'Escape') {
+        const { mode, focusNodeId, exitFocus } = useStore.getState();
+        if (mode === 'focus') {
+          exitFocusTargetRef.current = focusNodeId;
+          exitFocus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    const svgEl = svgRef.current;
+
+    const onMouseMove = (e) => {
+      if (!dragStateRef.current?.altDrag) return;
+      const sdx = e.clientX - dragStateRef.current.startX;
+      const sdy = e.clientY - dragStateRef.current.startY;
+      if (!dragStateRef.current.moved && Math.sqrt(sdx * sdx + sdy * sdy) > 4) {
+        dragStateRef.current.moved = true;
+      }
+      if (!dragStateRef.current.moved) return;
+      const { k } = zoomRef.current;
+      const wdx = sdx / k;
+      const wdy = sdy / k;
+      dragStateRef.current.nodes.forEach((n, i) => {
+        const start = dragStateRef.current.startPositions[i];
+        n.x = start.x + wdx;
+        n.y = start.y + wdy;
+        n.fx = n.x;
+        n.fy = n.y;
+      });
+      if (simRef.current) simRef.current.alpha(0.3);
+    };
+
+    const onMouseUp = () => {
+      if (!dragStateRef.current) return;
+      const { nodes: dragNodes, isFixed, moved } = dragStateRef.current;
+      dragNodes.forEach(n => {
+        if (!isFixed) { n.fx = null; n.fy = null; }
+      });
+      if (simRef.current) simRef.current.alpha(0.3);
+      if (moved) {
+        // 松手时把栈顶drag action的simUnsettled设为true，tick收敛检测开始等待力学稳定
+        const st = useStore.getState();
+        if (st.undoStack.length > 0) {
+          const topAction = st.undoStack[st.undoStack.length - 1];
+          if (topAction.type === 'drag' && !topAction.simUnsettled) {
+            const newUndo = [...st.undoStack];
+            newUndo[newUndo.length - 1] = { ...topAction, simUnsettled: true };
+            useStore.setState({ undoStack: newUndo });
+          }
+        }
+        // 松手时立即记录一次全量状态，力学收敛后会再覆盖一次
+        useStore.getState().recordRedoState({ finalize: false });
+        dragNodes.forEach(n => {
+          fetch(`/api/nodes/${n.id}/layout`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ x: n.x, y: n.y }),
+          });
+        });
+      }
+      dragStateRef.current = null;
+      d3.select(svgEl).style('cursor', null);
+      if (moved) {
+        svgEl._dragJustEnded = true;
+        setTimeout(() => { svgEl._dragJustEnded = false; }, 0);
+      }
+    };
+
+    svgEl.addEventListener('mousemove', onMouseMove);
+    svgEl.addEventListener('mouseup', onMouseUp);
+    svgEl.addEventListener('mouseleave', onMouseUp);
+
+    const cleanupRefEdit = initRefEditLayer(svgEl, zoomRef, simRef);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      svgEl.removeEventListener('mousemove', onMouseMove);
+      svgEl.removeEventListener('mouseup', onMouseUp);
+      svgEl.removeEventListener('mouseleave', onMouseUp);
+      cleanupRefEdit();
+    };
+  }, []);
+
+  return (
+    <div style={{ position: 'relative', width: FULL_WIDTH, height: HEIGHT, overflow: 'hidden' }}>
+      <svg
+        ref={svgRef}
+        width={svgWidth}
+        height={HEIGHT}
+        style={{
+          background: '#07070f',
+          display: 'block',
+          transition: 'width 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+      >
+        <g ref={gRef} />
+      </svg>
+      <div
+        ref={fpsRef}
+        style={{
+          position: 'absolute',
+          top: 12,
+          left: 12,
+          color: '#7b8cff',
+          fontFamily: 'monospace',
+          fontSize: '11px',
+          background: '#07070fcc',
+          padding: '4px 8px',
+          borderRadius: '4px',
+          pointerEvents: 'none',
+          userSelect: 'none',
+        }}
+      />
+      
+      <Sidebar simRef={simRef} />
+    </div>
+  );
+}
+
+function computeFocusVisible(focusNodeId, edges, hops) {
+  const adjMap = {};
+  edges.forEach(e => {
+    if (!adjMap[e.sourceId]) adjMap[e.sourceId] = [];
+    if (!adjMap[e.targetId]) adjMap[e.targetId] = [];
+    adjMap[e.sourceId].push(e.targetId);
+    adjMap[e.targetId].push(e.sourceId);
+  });
+
+  const visited = new Set([focusNodeId]);
+  let frontier = [focusNodeId];
+  for (let i = 0; i < hops; i++) {
+    const next = [];
+    frontier.forEach(id => {
+      (adjMap[id] ?? []).forEach(nbr => {
+        if (!visited.has(nbr)) {
+          visited.add(nbr);
+          next.push(nbr);
+        }
+      });
+    });
+    frontier = next;
+  }
+  return visited;
+}
+
+=== src/main.jsx ===
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import './index.css';
+import App from './App';
+import { useStore } from './store';
+
+// 挂到 window 方便 console 调试：__store.getState().redoStack.length
+window.__store = useStore;
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+
+=== index.html ===
+<!DOCTYPE html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Knowledge Graph</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+
+=== src/index.css ===
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #07070f;
+}
+
+=== src/config.js ===
+// ─── LOD 视觉阈值 ────────────────────────────────────────────────────────────
+// effectiveZoom = globalZoom * (0.4 + nodeWeight * 0.8)
+// 改这里控制在什么缩放级别切换渲染模式
+export const LOD_THRESHOLDS = {
+  LOD4_MAX: 0.12,   // 低于此值只渲染小点
+  LOD3_MAX: 0.45,   // 低于此值渲染点+标题文字
+  LOD2_MAX: 1.1,    // 低于此值渲染标题展开+hover摘要舱，超过进LOD1大卡片
+};
+
+// ─── 动画速度 ─────────────────────────────────────────────────────────────────
+// 所有speed值是每帧的插值步长 (0~1)，越大过渡越快
+export const ANIM = {
+  LOD2_SPEED: 0.04,
+  LOD1_SPEED: 0.04,
+  HOVER_SPEED: 0.04,
+  NOISE_SPEED: 0.0008,          // 环境噪声位移的时间推进速度
+  NOISE_AMP_LOD4: 0.8,          // 各LOD下噪声位移的像素幅度（世界坐标）
+  NOISE_AMP_LOD3: 5.0,
+  NOISE_AMP_LOD2: 2.0,
+  TEXT_APPEAR_THRESHOLD: 0.6,   // LOD2展开到多少比例后文字开始淡入
+  LOD0_SPEED: 0.01,             // LOD0展开动画每帧步进，独立于LOD1可单独调
+  LOD0_CARD_PHASE_SPLIT: 0.5,   // t到此卡片展开结束，concept phase开始
+  LOD0_DIVIDER_SWEEP_END: 0.6,  // concept phase内divider扫出完成的进度
+  LOD0_TEXT_START: 0.3,         // concept phase内文字开始淡入的进度
+  LOD0_CONCEPT_SLIDE_PX: 8,     // concept文字滑入的SVG单位位移
+};
+
+// ─── 节点尺寸 / 布局 ──────────────────────────────────────────────────────────
+// 所有尺寸单位是SVG世界坐标（会被counterScale反缩放，所以感知尺寸稳定）
+export const LAYOUT = {
+  LOD4_DOT_R: 7.5,
+  LOD2_GAP: 12,                 // 中心点到左侧标题容器右边缘的间距
+  LOD2_FO_H: 30,                // LOD2标题foreignObject高度
+  LOD2_UNDERLINE_XSHIFT: 5,
+  LOD2_UNDERLINE_YGAP: -1,
+  HOVER_BOX_W: 200,             // LOD2 hover摘要舱宽度
+  HOVER_BOX_H: 76,
+  HOVER_BOX_GAP: 20,            // 中心点到hover摘要舱左边缘距离
+  CARD_W: 360,                  // LOD1大卡片宽高
+  CARD_H: 175,
+  HEADER_H: 44,                 // 大卡片顶部标题区高度
+  LEFT_BOOK_TAB_W: 16,          // 大卡片左侧书签标签宽度
+  LOD0_CARD_W: 520,             // LOD0展开卡片宽度
+  LOD0_CARD_H_MIN: 280,         // LOD0动态高度下限
+  LOD0_CARD_H_MAX: 480,         // LOD0动态高度上限
+  LOD0_SUMMARY_H: 72,           // summary区固定高度
+  LOD0_DIVIDER_H: 1,
+  LOD0_CONCEPT_LINE_H: 18,      // concept区每行估算高度（monospace 12px）
+  LOD0_CONCEPT_CHARS_PER_LINE: 42, // 520px宽度下monospace 12px约42字符每行
+};
+
+// ─── Focus Mode 布局 ──────────────────────────────────────────────────────────
+export const FOCUS = {
+  HOP_RADIUS_X: 350,            // 同心椭圆水平半轴间距（世界坐标）
+  HOP_RADIUS_Y: 250,            // 同心椭圆垂直半轴间距，小于X则横向拉伸
+  MAX_CHILD_SPAN: (4 * Math.PI) / 9,  // 非root节点向children分配的扇形角度上限（防止大权重节点铺满）
+  SUBTREE_SELF_WEIGHT: 1.0,     // 子树权重计算：自身weight的系数
+  SUBTREE_DECAY: 0.6,           // 子树权重计算：每深一层的衰减系数
+  DEFAULT_HOPS: 2,              // 默认展示的跳数
+  LERP_SPEED: 0.02,              // focus进入动画每帧插值速度，越大越快
+  HOP_ANIM_DELAY_MS: 100,       // stagger：每跳延迟多少毫秒才开始移动
+
+  NODE_WEIGHT_INFLUENCE: 0.3,   // Dijkstra路径选择中节点weight的影响系数
+  EDGE_WEIGHT_INFLUENCE: 0.7,   // Dijkstra路径选择中边weight的影响系数
+};
+
+// ─── 力模拟（初始布局） ────────────────────────────────────────────────────────
+// 这些只在初次加载时跑一次，不影响运行时
+export const FORCE_SIM = {
+  CHARGE_STRENGTH: -3000,       // 节点间斥力，负值越大排布越稀疏
+  LINK_DISTANCE: 350,           // 边的弹性目标长度
+  CENTER_STRENGTH: 0.01,        // 弱向心力强度，越小节点越容易停在被拖走的位置
+};
+
+
+=== src/Sidebar.jsx ===
+// src/Sidebar.jsx
+import { useEffect, useRef, useState } from 'react';
+import { useStore } from './store';
+
+const SIDEBAR_W = 280;
+
+const MOBILITY_OPTIONS = [
+  { value: 'adaptive', label: 'Adaptive', desc: '力学自由布局' },
+  { value: 'preference', label: 'Preference', desc: '软参考引力点' },
+  { value: 'fixed', label: 'Fixed', desc: '锁定位置' },
+];
+
+const TYPE_COLOR = {
+  system: '#a78bfa',
+  mechanic: '#7b8cff',
+  'enemy-type': '#f87171',
+};
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function nodeColor(node) { return TYPE_COLOR[node?.type] ?? '#7b8cff'; }
+function commonValue(arr, getter) {
+  if (!arr.length) return null;
+  const first = getter(arr[0]);
+  return arr.every(n => getter(n) === first) ? first : null;
+}
+
+export default function Sidebar({ simRef }) {
+  const mode = useStore(s => s.mode);
+  const focusNodeId = useStore(s => s.focusNodeId);
+  const selectedNodeIds = useStore(s => s.selectedNodeIds);
+  const nodes = useStore(s => s.nodes);
+  const exitFocus = useStore(s => s.exitFocus);
+  const clearSelection = useStore(s => s.clearSelection);
+
+  const open = selectedNodeIds.size > 0 || mode === 'focus';
+  const [mounted, setMounted] = useState(false);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)));
+    } else {
+      setVisible(false);
+      const t = setTimeout(() => setMounted(false), 300);
+      return () => clearTimeout(t);
+    }
+  }, [open]);
+
+  // 当前操作的节点集合
+  const selectedNodes = (() => {
+    if (mode === 'focus' && focusNodeId) {
+      const fn = nodes.find(n => n.id === focusNodeId);
+      return fn ? [fn] : [];
+    }
+    return nodes.filter(n => selectedNodeIds.has(n.id));
+  })();
+
+  const isMulti = selectedNodes.length > 1;
+  const primary = selectedNodes[0] ?? null;
+
+  // 本地编辑状态，切换选区时重置
+  const selKey = mode === 'focus' ? focusNodeId : [...selectedNodeIds].sort().join(',');
+  const [localWeight, setLocalWeight] = useState(null);
+  const [localMobility, setLocalMobility] = useState(null);
+  const [localRefX, setLocalRefX] = useState('');
+  const [localRefY, setLocalRefY] = useState('');
+  const [localRefStrength, setLocalRefStrength] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const saveTimer = useRef(null);
+
+  const undoRedoVersion = useStore(s => s.undoRedoVersion);
+  useEffect(() => {
+    if (!selectedNodes.length) return;
+    setLocalWeight(commonValue(selectedNodes, n => n.weight ?? 0.6));
+    setLocalMobility(commonValue(selectedNodes, n => n.mobility ?? 'adaptive'));
+    setLocalRefX(primary?.refx != null ? String(Math.round(primary.refx)) : '');
+    setLocalRefY(primary?.refy != null ? String(Math.round(primary.refy)) : '');
+    setLocalRefStrength(commonValue(selectedNodes, n => n.refStrength ?? 0.3));
+  }, [selKey, undoRedoVersion]);
+
+  if (!mounted || !primary) return null;
+
+  const accent = isMulti ? '#7b8cff' : nodeColor(primary);
+  const displayWeight = localWeight ?? 0.6;
+  const displayMobility = localMobility ?? 'adaptive';
+  const displayRefStrength = localRefStrength ?? 0.3;
+
+  function patch(nodeId, body) {
+    return fetch(`/api/nodes/${nodeId}/layout`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  function saveAll(body) {
+    setSaving(true);
+    Promise.all(selectedNodes.map(n => patch(n.id, body))).finally(() => setSaving(false));
+  }
+
+  function handleWeightChange(raw) {
+    const v = clamp(parseFloat(raw), 0, 2.0);
+    setLocalWeight(v);
+    selectedNodes.forEach(n => { n.weight = v; });
+  }
+  function handleWeightCommit(raw) {
+    const v = clamp(parseFloat(raw), 0, 2.0);
+    selectedNodes.forEach(n => { n.weight = v; });
+    // 更新affected中的newWeight，然后记录redoState并PATCH（setWeight不触发力学，直接完成）
+    const store = useStore.getState();
+    if (store.undoStack.length > 0) {
+      const action = store.undoStack[store.undoStack.length - 1];
+      const mergedAffected = action.affected.map(a => {
+        const node = selectedNodes.find(n => n.id === a.nodeId);
+        return node ? { ...a, newWeight: v } : a;
+      });
+      store.finalizeAffected(mergedAffected);
+    }
+    store.recordRedoState();
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => saveAll({ weight: v }), 400);
+  }
+
+  function handleMobilityChange(val) {
+    const affected = selectedNodes.map(n => ({
+      nodeId: n.id, oldMobility: n.mobility ?? 'adaptive', newMobility: val,
+    }));
+    useStore.getState().pushSnapshot('setMobility', { affected, alpha: simRef?.current?.alpha() ?? 0 });
+    setLocalMobility(val);
+    selectedNodes.forEach(n => {
+      n.mobility = val;
+      if (val === 'fixed') { n.fx = n.x; n.fy = n.y; }
+      else { n.fx = null; n.fy = null; }
+    });
+    // 力学收敛后tick自动调recordRedoState
+    saveAll({ mobility: val });
+    if (simRef?.current) simRef.current.alpha(0.3).restart();
+  }
+
+  function handleRefCommit() {
+    const rx = parseFloat(localRefX);
+    const ry = parseFloat(localRefY);
+    if (isNaN(rx) || isNaN(ry)) return;
+    primary.refx = rx;
+    primary.refy = ry;
+    patch(primary.id, { refx: rx, refy: ry });
+  }
+
+  function handleRefStrengthChange(raw) {
+    const v = clamp(parseFloat(raw), 0.01, 1.0);
+    setLocalRefStrength(v);
+    selectedNodes.forEach(n => { n.refStrength = v; });
+    if (simRef?.current) simRef.current.alpha(0.15).restart();
+  }
+  function handleRefStrengthCommit(raw) {
+    const v = clamp(parseFloat(raw), 0.01, 1.0);
+    selectedNodes.forEach(n => { n.refStrength = v; });
+    // 更新affected中的newRefStrength（力学收敛后tick自动调recordRedoState）
+    const store = useStore.getState();
+    if (store.undoStack.length > 0) {
+      const action = store.undoStack[store.undoStack.length - 1];
+      const mergedAffected = action.affected.map(a => {
+        const node = selectedNodes.find(n => n.id === a.nodeId);
+        return node ? { ...a, newRefStrength: v } : a;
+      });
+      store.finalizeAffected(mergedAffected);
+    }
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => saveAll({ refStrength: v }), 400);
+    if (simRef?.current) simRef.current.alpha(0.3).restart();
+  }
+
+  function handleClose() {
+    if (mode === 'focus') exitFocus();
+    else clearSelection();
+  }
+
+  return (
+    <div style={{
+      position: 'fixed', top: 0, right: 0,
+      width: SIDEBAR_W, height: '100vh', zIndex: 100,
+      pointerEvents: 'auto',
+      transform: visible ? 'translateX(0)' : `translateX(${SIDEBAR_W + 20}px)`,
+      transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
+      display: 'flex', flexDirection: 'column',
+      background: 'linear-gradient(160deg, #13132a 0%, #0a0a1a 100%)',
+      borderLeft: `1px solid ${accent}30`,
+      boxShadow: `-8px 0 48px ${accent}20`,
+    }}>
+      <div style={{ height: 2, background: `linear-gradient(90deg, transparent, ${accent}cc, transparent)` }} />
+
+      {/* Header */}
+      <div style={{ padding: '14px 14px 12px', display: 'flex', alignItems: 'flex-start', gap: 8, borderBottom: '1px solid #ffffff12' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {isMulti ? (
+            <div style={{ color: '#e0e0ff', fontFamily: 'monospace', fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
+              {selectedNodes.length} 个节点已选中
+            </div>
+          ) : (
+            <>
+              <div style={{ color: '#e8e8ff', fontFamily: 'monospace', fontSize: 14, fontWeight: 700, marginBottom: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {primary.name}
+              </div>
+              <span style={{ color: accent, fontFamily: 'monospace', fontSize: 10, fontWeight: 700, background: `${accent}18`, border: `1px solid ${accent}40`, borderRadius: 3, padding: '2px 7px', letterSpacing: '0.6px' }}>
+                {(primary.type ?? 'NODE').toUpperCase()}
+              </span>
+            </>
+          )}
+        </div>
+        <button onClick={handleClose} style={{ background: 'none', border: 'none', color: '#5a5a7a', cursor: 'pointer', fontSize: 15, padding: '2px 4px', fontFamily: 'monospace', flexShrink: 0, transition: 'color 0.15s' }}
+          onMouseEnter={e => { e.currentTarget.style.color = '#e0e0ff'; }}
+          onMouseLeave={e => { e.currentTarget.style.color = '#5a5a7a'; }}>✕</button>
+      </div>
+
+      {/* Body */}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '18px 14px', display: 'flex', flexDirection: 'column', gap: 22 }}>
+
+        <Section label="渲染权重" accent={accent}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+            <input type="range" min={0} max={2.0} step={0.01} value={displayWeight}
+              onMouseDown={() => {
+                const affected = selectedNodes.map(n => ({
+                  nodeId: n.id, oldWeight: n.weight ?? 0.6, newWeight: n.weight ?? 0.6,
+                }));
+                useStore.getState().pushSnapshot('setWeight', { affected, alpha: simRef?.current?.alpha() ?? 0 });
+              }}
+              onChange={e => handleWeightChange(e.target.value)}
+              onMouseUp={e => handleWeightCommit(e.target.value)}
+              onTouchEnd={e => handleWeightCommit(e.target.value)}
+              style={{ flex: 1, accentColor: accent, cursor: 'pointer' }} />
+            <span style={{ color: accent, fontFamily: 'monospace', fontSize: 13, fontWeight: 700, width: 36, textAlign: 'right' }}>
+              {displayWeight.toFixed(2)}
+            </span>
+          </div>
+          {localWeight === null && isMulti && <Hint>各节点不一致</Hint>}
+          <Hint>影响 LOD 切换阈值与 clip 优先级</Hint>
+          {saving && <Hint color={accent}>saving…</Hint>}
+        </Section>
+
+        <Section label="移动特性" accent={accent}>
+          {localMobility === null && isMulti && <Hint style={{ marginBottom: 8 }}>各节点不一致</Hint>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {MOBILITY_OPTIONS.map(opt => {
+              const active = displayMobility === opt.value;
+              return (
+                <button key={opt.value} onClick={() => handleMobilityChange(opt.value)} style={{
+                  background: active ? `${accent}1a` : 'transparent',
+                  border: `1px solid ${active ? accent + '55' : '#ffffff12'}`,
+                  borderRadius: 5, padding: '9px 12px', cursor: 'pointer',
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  transition: 'all 0.15s', textAlign: 'left',
+                }}
+                  onMouseEnter={e => { if (!active) e.currentTarget.style.borderColor = `${accent}33`; }}
+                  onMouseLeave={e => { if (!active) e.currentTarget.style.borderColor = '#ffffff12'; }}>
+                  <div style={{
+                    width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
+                    background: active ? accent : '#1e1e38',
+                    border: `1px solid ${active ? accent : '#3a3a60'}`,
+                    boxShadow: active ? `0 0 7px ${accent}` : 'none',
+                    transition: 'all 0.15s',
+                  }} />
+                  <div>
+                    <div style={{ color: active ? '#e8e8ff' : '#9090c0', fontFamily: 'monospace', fontSize: 12, fontWeight: active ? 700 : 400 }}>{opt.label}</div>
+                    <div style={{ color: '#44446a', fontFamily: 'monospace', fontSize: 10, marginTop: 2 }}>{opt.desc}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </Section>
+
+        {displayMobility === 'preference' && !isMulti && (
+          <Section label="参考引力点" accent={accent}>
+            <RefEditButton nodeId={primary?.id} accent={accent} />
+            <div style={{ display: 'flex', gap: 8, marginBottom: 10, marginTop: 10 }}>
+              <LabeledInput label="refX" value={localRefX} onChange={setLocalRefX} onBlur={handleRefCommit} onEnter={handleRefCommit} color={accent} />
+              <LabeledInput label="refY" value={localRefY} onChange={setLocalRefY} onBlur={handleRefCommit} onEnter={handleRefCommit} color={accent} />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+              <span style={{ color: '#6868a0', fontFamily: 'monospace', fontSize: 11, flexShrink: 0 }}>引力强度</span>
+              <input type="range" min={0.01} max={1.0} step={0.01} value={displayRefStrength}
+                onMouseDown={() => {
+                  const affected = selectedNodes.map(n => ({
+                    nodeId: n.id, oldRefStrength: n.refStrength ?? 0.3, newRefStrength: n.refStrength ?? 0.3,
+                  }));
+                  useStore.getState().pushSnapshot('setRefStrength', { affected, alpha: simRef?.current?.alpha() ?? 0 });
+                }}
+                onChange={e => handleRefStrengthChange(e.target.value)}
+                onMouseUp={e => handleRefStrengthCommit(e.target.value)}
+                onTouchEnd={e => handleRefStrengthCommit(e.target.value)}
+                style={{ flex: 1, accentColor: accent, cursor: 'pointer' }} />
+              <span style={{ color: accent, fontFamily: 'monospace', fontSize: 12, fontWeight: 700, width: 30, textAlign: 'right' }}>
+                {displayRefStrength.toFixed(2)}
+              </span>
+            </div>
+            <Hint>失去焦点或回车保存坐标</Hint>
+          </Section>
+        )}
+
+        {!isMulti && (
+          <Section label="当前位置" accent="#2a2a50">
+            <div style={{ display: 'flex', gap: 8 }}>
+              <CoordField label="X" value={primary.x != null ? Math.round(primary.x) : '—'} color="#7070a0" />
+              <CoordField label="Y" value={primary.y != null ? Math.round(primary.y) : '—'} color="#7070a0" />
+            </div>
+          </Section>
+        )}
+
+      </div>
+
+      <div style={{ padding: '10px 14px', borderTop: '1px solid #ffffff08', display: 'flex', alignItems: 'center', gap: 7 }}>
+        <div style={{ width: 6, height: 6, borderRadius: '50%', background: mode === 'focus' ? '#a78bfa' : accent, boxShadow: `0 0 7px ${mode === 'focus' ? '#a78bfa' : accent}` }} />
+        <span style={{ color: '#7070a0', fontFamily: 'monospace', fontSize: 11 }}>
+          {mode === 'focus' ? 'FOCUS MODE' : isMulti ? `${selectedNodes.length} SELECTED` : 'SELECTED'}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Section({ label, accent, children }) {
+  return (
+    <div>
+      <div style={{ color: accent, fontFamily: 'monospace', fontSize: 10, fontWeight: 700, letterSpacing: '1.2px', textTransform: 'uppercase', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ flex: 1, height: 1, background: `${accent}25` }} />
+        {label}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Hint({ children, color }) {
+  return <div style={{ color: color ?? '#6060a0', fontFamily: 'monospace', fontSize: 11, marginTop: 2 }}>{children}</div>;
+}
+
+function CoordField({ label, value, color }) {
+  return (
+    <div style={{ flex: 1, background: '#08081a', border: '1px solid #ffffff0a', borderRadius: 4, padding: '7px 10px' }}>
+      <div style={{ color: '#44446a', fontFamily: 'monospace', fontSize: 10, marginBottom: 3 }}>{label}</div>
+      <div style={{ color, fontFamily: 'monospace', fontSize: 13, fontWeight: 600 }}>{value}</div>
+    </div>
+  );
+}
+
+function RefEditButton({ nodeId, accent }) {
+  const refEditNodeId = useStore(s => s.refEditNodeId);
+  const setRefEditNode = useStore(s => s.setRefEditNode);
+  const active = refEditNodeId === nodeId;
+  return (
+    <button
+      onClick={() => setRefEditNode(active ? null : nodeId)}
+      style={{
+        width: '100%',
+        background: active ? `${accent}25` : 'transparent',
+        border: `1px solid ${active ? accent + '66' : '#ffffff18'}`,
+        borderRadius: 5, padding: '8px 12px',
+        cursor: 'pointer', fontFamily: 'monospace', fontSize: 11,
+        color: active ? '#e8e8ff' : '#7070a0',
+        transition: 'all 0.15s', textAlign: 'left',
+        display: 'flex', alignItems: 'center', gap: 8,
+      }}
+      onMouseEnter={e => { if (!active) e.currentTarget.style.borderColor = `${accent}40`; }}
+      onMouseLeave={e => { if (!active) e.currentTarget.style.borderColor = '#ffffff18'; }}
+    >
+      <span style={{ fontSize: 14 }}>{active ? '◎' : '○'}</span>
+      {active ? '退出引力点编辑 (ESC)' : '编辑引力点位置'}
+    </button>
+  );
+}
+
+function LabeledInput({ label, value, onChange, onBlur, onEnter, color }) {
+  return (
+    <div style={{ flex: 1, background: '#08081a', border: '1px solid #ffffff0a', borderRadius: 4, padding: '7px 10px' }}>
+      <div style={{ color: '#44446a', fontFamily: 'monospace', fontSize: 10, marginBottom: 4 }}>{label}</div>
+      <input
+        type="text"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        onBlur={onBlur}
+        onKeyDown={e => { if (e.key === 'Enter') onEnter(); }}
+        style={{
+          background: 'transparent', border: 'none', outline: 'none',
+          color, fontFamily: 'monospace', fontSize: 13, fontWeight: 600,
+          width: '100%', padding: 0,
+        }}
+      />
+    </div>
+  );
+}
+
+=== src/refEditOverlay.js === [NOT FOUND]
+

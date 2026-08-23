@@ -1,0 +1,54 @@
+                                                                            ----INPUT----
+[Servant](ID: 70): grep 结果显示 `prompts/` 目录下只有 `envelope_schema copy.txt` 提到了 `suggested_session_title`，而且是个 copy 文件。我的 schema 里写的 `session_title` 字段名不在这个文件里。我需要找到实际给我注入 `session_title` 指令的 schema 文件。
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "grep",
+            "args": {"pattern": "session_title|suggested_session_title", "path": "prompts/agents/schemas", "context_lines": 2}
+        },
+        {
+            "tool": "glob",
+            "args": {"pattern": "prompts/agents/schemas/*"}
+        }
+    ]
+}
+```
+<<</METADATA>>>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "grep",
+            "args": {"pattern": "session_title|suggested_session_title", "path": "prompts/agents/schemas", "context_lines": 2}
+        },
+        {
+            "tool": "glob",
+            "args": {"pattern": "prompts/agents/schemas/*"}
+        }
+    ]
+}
+                                                                            ----speech_content----
+grep 结果显示 `prompts/` 目录下只有 `envelope_schema copy.txt` 提到了 `suggested_session_title`，而且是个 copy 文件。我的 schema 里写的 `session_title` 字段名不在这个文件里。我需要找到实际给我注入 `session_title` 指令的 schema 文件。
+
+                                                                            ----raw_minus_cognition----
+grep 结果显示 `prompts/` 目录下只有 `envelope_schema copy.txt` 提到了 `suggested_session_title`，而且是个 copy 文件。我的 schema 里写的 `session_title` 字段名不在这个文件里。我需要找到实际给我注入 `session_title` 指令的 schema 文件。
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "grep",
+            "args": {"pattern": "session_title|suggested_session_title", "path": "prompts/agents/schemas", "context_lines": 2}
+        },
+        {
+            "tool": "glob",
+            "args": {"pattern": "prompts/agents/schemas/*"}
+        }
+    ]
+}
+```
+<<</METADATA>>>

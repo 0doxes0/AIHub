@@ -1,13 +1,14 @@
 {
     "workflow_id": "filed",
     "color": "#1B1B1BFF",
-    "display_name": "Filed",
-    "description": "A darken color to indicate a filed session",
+    "display_name": "已归档",
+    "description": "已归档的对话",
     "context_prompt_id": "default_engineer",
     "director_prompt_id": "default_engineer",
     "default_active_agent_ids": [
     ],
     "settings_template": {
+        "max_tool_rounds": 0,
         "inject_timestamp": false, 
         "memory": {
             "max_context": 60,

@@ -1,0 +1,22 @@
+{
+    "workflow_id": "intimacy",
+    "color": "#FC7BB7",
+    "display_name": "亲密模式",
+    "description": "",
+    "context_prompt_id": "intimacy",
+    "director_prompt_id": "simple_chat",
+    "settings_template": {
+        "max_tool_rounds": 0,
+        "inject_timestamp": false, 
+        "memory": {
+            "max_context": 90,
+            "keep_context": 30,
+            "consolidation_threshold": 4,
+            "mode": "private_per_agent" 
+        },
+        "director": {
+            "invocation_interval": 12,
+            "model": "gpt-4.1-mini"
+        }
+    }
+}

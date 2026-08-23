@@ -1,0 +1,47 @@
+                                                                            ----INPUT----
+Here is an example of the envelope format:
+
+```markdown
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]}
+```
+<<</METADATA>>>
+```
+
+And here is my actual tool call:
+
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "read_file", "args": {"path": "src/conductor.py"}}]}
+```
+<<</METADATA>>>
+
+                                                                            ----metadata_json----
+{"tool_calls": [{"tool": "read_file", "args": {"path": "src/conductor.py"}}]}
+
+                                                                            ----speech_content----
+Here is an example of the envelope format:
+
+markdown code
+
+And here is my actual tool call:
+
+                                                                            ----raw_minus_cognition----
+Here is an example of the envelope format:
+
+```markdown
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]}
+```
+<<</METADATA>>>
+```
+
+And here is my actual tool call:
+
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "read_file", "args": {"path": "src/conductor.py"}}]}
+```
+<<</METADATA>>>

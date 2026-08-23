@@ -16,6 +16,7 @@ import queue      # <- 需要它作为线程安全的桥梁
 from src.conductor import Conductor
 from flask import Flask, render_template, send_from_directory, request, jsonify 
 from flask_socketio import SocketIO
+import time
 
 # --- 全局队列 ---
 # 这是 gevent 世界和 threading 世界之间唯一的、安全的信使
@@ -25,23 +26,61 @@ external_command_queue = queue.Queue()
 def hotkey_reader_thread(process, queue):
     """
     这个函数运行在一个纯粹的、原生的 threading.Thread 中。
-    它的工作非常简单：阻塞式地读取子进程的输出，然后把结果放入线程安全的队列。
-    它不与 gevent 直接交互。
+    关键改进：
+    1. 增加超时检测，如果长时间没读到数据就检查子进程状态
+    2. 处理所有类型的消息（COMMAND, HEARTBEAT, READY）
+    3. 如果子进程死了，主动重启
     """
-    print("[HotkeyReader] 线程已启动，正在监听热键服务输出...")
+    print("[HotkeyReader] 线程已启动，正在监听热键服务输出...", flush=True)
+    last_line_time = time.time()
+    
     try:
-        # iter(readline, '') 是一个标准的、阻塞式的读取管道的方法
-        for line in iter(process.stdout.readline, ''):
-            line = line.strip()
-            if line.startswith("COMMAND:"):
-                command = line.split(":", 1)[1]
-                print(f"[HotkeyReader] 从热键服务收到命令: {command}")
-                queue.put(command) # 放入队列是线程安全的
-    except ValueError:
-        # 当管道被父进程或子进程关闭时，readline 可能会抛出此异常
-        print("[HotkeyReader] 热键服务管道已关闭。")
+        while True:
+            # 检查子进程是否还活着
+            if process.poll() is not None:
+                print(f"[HotkeyReader] 子进程已退出，退出码: {process.returncode}", flush=True)
+                break
+            
+            # 尝试读取一行，但不能无限阻塞
+            # Python的readline没有内置超时，所以我们用一个技巧：
+            # 检查是否有数据可读，如果没有就短暂sleep后重试
+            try:
+                line = process.stdout.readline()
+                if not line:  # EOF
+                    print("[HotkeyReader] 收到EOF，子进程可能已关闭输出", flush=True)
+                    break
+                
+                line = line.strip()
+                last_line_time = time.time()
+                
+                if line.startswith("COMMAND:"):
+                    command = line.split(":", 1)[1]
+                    print(f"[HotkeyReader] 收到命令: {command}", flush=True)
+                    queue.put(command)
+                elif line == "HEARTBEAT":
+                    # 心跳信号，不需要处理，只是确认子进程还活着
+                    pass
+                elif line == "READY":
+                    print("[HotkeyReader] 热键服务已就绪", flush=True)
+                elif line:  # 其他非空行，记录下来用于调试
+                    print(f"[HotkeyReader](Debug): {line}", flush=True)
+                    
+            except Exception as e:
+                print(f"[HotkeyReader] 读取错误: {e}", flush=True)
+                time.sleep(0.1)
+                continue
+            
+            # 如果超过60秒没有收到任何输出（包括心跳），警告
+            if time.time() - last_line_time > 60:
+                print("[HotkeyReader] 警告：60秒内没有收到任何输出，子进程可能卡住", flush=True)
+                last_line_time = time.time()  # 重置计时器，避免重复警告
+                
+    except ValueError as e:
+        print(f"[HotkeyReader] 管道读取异常: {e}", flush=True)
+    except Exception as e:
+        print(f"[HotkeyReader] 未预期的错误: {e}", flush=True)
     finally:
-        print("[HotkeyReader] 线程已退出。")
+        print("[HotkeyReader] 线程已退出", flush=True)
 
 # --- Flask & SocketIO 设置 ---
 app = Flask(__name__, template_folder='src/web/templates', static_folder='src/web/static')
@@ -91,6 +130,55 @@ def save_summary_on_exit():
         return '', 500
 # --- [新增结束] ---
 
+# --- Raw LLM Response 日志查看 ---
+@app.route('/api/raw_llm_logs')
+def get_raw_llm_logs():
+    """
+    返回最近5个 raw LLM response 日志文件的内容。
+    文件名格式: {timestamp}_{task_label}.log，按文件名降序排列取最新的。
+    """
+    log_dir = "logs/raw_llm_responses"
+    try:
+        if not os.path.isdir(log_dir):
+            return jsonify([])
+        files = [f for f in os.listdir(log_dir) if f.endswith('.log')]
+        files.sort(reverse=True)
+        latest = files[:5]
+        result = []
+        for fname in latest:
+            fpath = os.path.join(log_dir, fname)
+            try:
+                with open(fpath, 'r', encoding='utf-8') as fh:
+                    content = fh.read()
+                # 从文件名提取时间戳
+                ts = fname.split('_', 1)[0] if '_' in fname else fname.replace('.log', '')
+                result.append({
+                    'filename': fname,
+                    'content': content,
+                    'timestamp': ts
+                })
+            except Exception as e:
+                print(f"[RawLLMLogs] Failed to read {fname}: {e}")
+        return jsonify(result)
+    except Exception as e:
+        print(f"[RawLLMLogs] Error: {e}")
+        return jsonify([]), 500
+
+
+@app.route('/api/skills')
+def get_skills():
+    """返回所有已注册的 skill（含 prompt 内容），供前端 Quick Prompt 菜单渲染。"""
+    if conductor:
+        skills = conductor.session_manager.get_skill_list()
+        return jsonify(skills)
+    return jsonify([]), 503
+
+@app.route('/api/autonomy-levels')
+def get_autonomy_levels():
+    """返回 autonomy level 注册表（含 prompt 文本），供前端 tooltip 渲染。"""
+    from src.conductor import Conductor
+    levels = Conductor.get_autonomy_levels_for_api()
+    return jsonify(levels)
 
 @socketio.on('connect')
 def handle_connect():
@@ -102,13 +190,7 @@ def handle_connect():
         print('[Connect Handler] Conductor instance found. Calling get_atomic_sync_data().', flush=True)
         
         sync_data = conductor.get_atomic_sync_data()
-        
-        print('[Connect Handler] Data packet generated. Checking for "global_settings" key...', flush=True)
-        if 'global_settings' in sync_data:
-            print('[Connect Handler] "global_settings" key FOUND. Emitting force_sync_state.', flush=True)
-        else:
-            print('[Connect Handler] [FATAL] "global_settings" key NOT FOUND in data packet. This will cause a frontend crash.', flush=True)
-        
+
         print(f'[Connect Handler] Data packet keys: {list(sync_data.keys())}', flush=True)
 
         socketio.emit('force_sync_state', sync_data)
@@ -125,10 +207,8 @@ def handle_load_session(data):
     path = data.get('path')
     print(f"Received request to load session: ID={session_id}, Path={path}")
     if conductor and (session_id or path):
-        # [恢复] 调用 Conductor 的方法，并用其返回值发送一个轻量级的 session_loaded 事件
         session_data = conductor.load_session(session_id, path=path)
         if session_data:
-            # 这个事件现在只用于快速更新缓存，不会引起渲染竞争
             response_data = conductor._prepare_session_data_for_frontend(session_data)
             if response_data:
                 socketio.emit('session_loaded', response_data)
@@ -171,8 +251,10 @@ def handle_update_session_settings(data):
 def handle_user_text_input(data):
     text = data.get('text')
     images = data.get('images', [])  # 接收前端传来的 [{data: "...", mime: "..."}]
+    sender_name = data.get('sender_name')  # 用户角色名或 Agent 名
+    impersonating_agent_id = data.get('impersonating_agent_id')  # [Impersonation] 非空时代表代替该 Agent 发言
     if conductor and (text or images):
-        conductor.handle_user_input(text, images=images)
+        conductor.handle_user_input(text, images=images, sender_name=sender_name, impersonating_agent_id=impersonating_agent_id)
 
 @socketio.on('toggle_auto_reply')
 def handle_toggle_auto_reply(data):
@@ -188,6 +270,12 @@ def handle_toggle_interaction_mode(data):
         conductor.interaction_mode = 'chat' if enabled else 'dictation'
         socketio.emit('interaction_mode_state_changed', {'enabled': enabled})
 
+@socketio.on('toggle_tool_auto_recall')
+def handle_toggle_tool_auto_recall(data):
+    enabled = data.get('enabled')
+    if conductor is not None and isinstance(enabled, bool):
+        conductor.tool_auto_recall = enabled
+
 @socketio.on('update_global_settings')
 def handle_update_global_settings(data):
     """
@@ -202,6 +290,18 @@ def handle_request_specific_reply(data):
     if conductor and agent_id:
         conductor.trigger_reply(agent_id)
         
+@socketio.on('get_invoke_context')
+def handle_get_invoke_context(data):
+    agent_id = data.get('agent_id')
+    if conductor and agent_id:
+        result = conductor.export_invoke_context(agent_id, expected_session_id=data.get('session_id'))
+        socketio.emit('invoke_context_result', {
+            'agent_id': agent_id,
+            'session_id': data.get('session_id'),
+            'content': result.get('content'),
+            'error': result.get('error'),
+        })
+
 @socketio.on('delete_session')
 def handle_delete_session(data):
     session_id = data.get('session_id')
@@ -223,6 +323,13 @@ def handle_interrupt_chat(data):
     session_id = data.get('session_id')
     if conductor and session_id:
         conductor.kill_current_generation(session_id)
+
+@socketio.on('toggle_pause_after_completion')
+def handle_toggle_pause_after_completion(data):
+    """切换"完成后暂停"标志：当前 agent loop 轮次结束后不再 auto-recall"""
+    session_id = data.get('session_id')
+    if conductor and session_id:
+        conductor.toggle_pause_after_completion(session_id)
         
 @socketio.on('start_reading')
 def handle_start_reading(data):
@@ -259,6 +366,12 @@ def handle_delete_message(data):
     message_index = data.get('index')
     if conductor is not None and isinstance(message_index, int):
         conductor.delete_message(message_index)
+
+@socketio.on('revert_to_message')
+def handle_revert_to_message(data):
+    message_index = data.get('index')
+    if conductor is not None and isinstance(message_index, int):
+        conductor.revert_to_message(message_index)
         
 @socketio.on('pin_message')
 def handle_pin_message(data):
@@ -276,8 +389,9 @@ def handle_unpin_message(data):
 def handle_edit_message(data):
     index = data.get('index')
     new_content = data.get('new_content')
+    new_role = data.get('new_role')
     if conductor is not None and isinstance(index, int) and isinstance(new_content, str):
-        conductor.edit_message(index, new_content)
+        conductor.edit_message(index, new_content, new_role=new_role)
         
 @socketio.on('read_aloud_request')
 def handle_read_aloud_request(data):
@@ -339,6 +453,11 @@ def handle_rename_node(data):
     if conductor:
         conductor.rename_node(data)
         
+@socketio.on('fork_session')
+def on_fork_session(data):
+    conductor.handle_fork_session(data)
+
+        
 @socketio.on('open_project_document')
 def handle_open_project_document(data):
     """处理打开项目文档的请求。"""
@@ -357,11 +476,30 @@ def handle_delete_project_file(data):
     if conductor:
         conductor.handle_delete_project_file(data)
 
+@socketio.on('branch_conversation')
+def handle_branch_conversation(data):
+    """处理从指定消息处创建分支会话的请求。"""
+    if conductor:
+        conductor.handle_branch_conversation(data)
+
 @socketio.on('inject_context_from_manifest')
 def handle_inject_context_from_manifest(data):
     """处理从 Manifest 注入上下文的请求。"""
     if conductor:
         conductor.handle_inject_context_from_manifest(data)
+
+@socketio.on('rollback_apply')
+def handle_rollback_apply(data):
+    """处理前端发来的回滚请求。"""
+    if conductor:
+        conductor.handle_rollback_apply(data)
+
+@socketio.on('apply_diff_block')
+def handle_apply_diff_block(data):
+    """处理前端发来的Apply单个DIFF块的请求。"""
+    if conductor:
+        result = conductor.apply_diff_block(data)
+        socketio.emit('apply_diff_block_result', result)
         
 @socketio.on('add_agent_to_session')
 def handle_add_agent_to_session(data):
@@ -378,6 +516,52 @@ def handle_execute_random_speaker(data):
     """将前端的随机调度请求转发给 Conductor"""
     if conductor:
         conductor.handle_execute_random_speaker(data)
+
+@socketio.on('request_ai_advice')
+def handle_request_ai_advice(data):
+    agent_id = data.get('agent_id')
+    user_draft = data.get('user_draft')
+    if conductor and agent_id and user_draft:
+        conductor.handle_ai_advice_request(agent_id, user_draft)
+
+@socketio.on('get_agent_notes')
+def handle_get_agent_notes(data):
+    agent_id = data.get('agent_id')
+    if conductor and agent_id:
+        notes = conductor.get_agent_notes(agent_id)
+        socketio.emit('agent_notes_list', {'agent_id': agent_id, 'notes': notes})
+
+@socketio.on('upsert_note')
+def handle_upsert_note(data):
+    agent_id = data.get('agent_id')
+    note_data = data.get('note_data', {})
+    note_id = data.get('note_id')  # 新增：支持通过id更新
+    index = data.get('index')  # 保留兼容旧的index
+    if conductor and agent_id:
+        notes = conductor.upsert_note(agent_id, note_data, note_id, index)
+        socketio.emit('agent_notes_list', {'agent_id': agent_id, 'notes': notes})
+
+@socketio.on('delete_note')
+def handle_delete_note(data):
+    agent_id = data.get('agent_id')
+    note_id = data.get('note_id')  # 优先通过note_id删除
+    index = data.get('index')  # 兼容旧的index
+    if conductor and agent_id and (note_id or index is not None):
+        notes = conductor.delete_note(agent_id, note_id, index)
+        socketio.emit('agent_notes_list', {'agent_id': agent_id, 'notes': notes})
+
+@socketio.on('update_private_state')
+def handle_update_private_state(data):
+    agent_id = data.get('agent_id')
+    private_state = data.get('private_state', '')
+    if conductor and agent_id:
+        conductor.update_private_state(
+            agent_id,
+            private_state,
+            session_id=data.get('session_id'),
+            workspace=data.get('workspace'),
+            path=data.get('path')
+        )
         
 @socketio.on('force_summarize')
 def handle_force_summarize():
@@ -420,6 +604,18 @@ def handle_remove_external_project(data):
     if conductor:
         conductor.remove_external_project(data)
 
+@socketio.on('log_inpiration')
+def handle_log_inpiration(data):
+    """
+    处理 Log Inspiration 请求。
+    接收 prompt 和上下文，找到合适的 agent 发送消息，等待回复。
+    """
+    prompt = data.get('prompt')
+    context_messages = data.get('context_messages', [])
+    if not conductor or not prompt:
+        return
+    conductor.handle_log_inpiration(prompt, context_messages)
+
 # --- 启动与关闭 ---
 if __name__ == '__main__':
     print("--- Main application starting ---")
@@ -427,17 +623,30 @@ if __name__ == '__main__':
     
     try:
         # 1. 启动 hotkey_service.py 子进程
-        print(f"Starting Hotkey background service...")
+        # 关键改进：使用 pythonw.exe 而不是 python.exe，避免创建控制台窗口
+        # 如果需要调试，可以改回 sys.executable
+        print(f"Starting Hotkey background service...", flush=True)
+        
+        # 根据平台选择合适的Python解释器
+        if sys.platform == "win32":
+            # 在Windows上，优先使用pythonw.exe避免控制台窗口问题
+            # 如果找不到pythonw.exe，回退到python.exe
+            python_executable = sys.executable.replace("python.exe", "pythonw.exe")
+            if not os.path.exists(python_executable):
+                python_executable = sys.executable
+                print(f"[Warning] pythonw.exe not found, using python.exe. Console issues may occur.", flush=True)
+        else:
+            python_executable = sys.executable
+        
         hotkey_process = subprocess.Popen(
-            [sys.executable, "-u", "src/services/hotkey_service.py"],
+            [python_executable, "-u", "src/services/hotkey_service.py"],
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, # 将 stderr 也重定向，方便在 main.log 中调试 hotkey_service
+            stderr=subprocess.STDOUT,
             text=True,
-            bufsize=1,
-            # 在 Windows 上，这个 flag 确保 Ctrl+C 不会同时杀死子进程
+            bufsize=1,  # 行缓冲
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
         )
-        print("Hotkey service process started.")
+        print(f"Hotkey service process started (PID: {hotkey_process.pid})", flush=True)
 
         # 2. 启动原生线程来读取 hotkey 子进程的输出
         hotkey_reader = threading.Thread(

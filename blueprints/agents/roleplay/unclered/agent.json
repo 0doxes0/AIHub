@@ -1,0 +1,19 @@
+{
+    "agent_id": "unclered",
+    "display_name": "红叔",
+    "description": "马里奥红叔",
+    "persona_id": "unclered",
+    "role_id": "roleplay",
+    "schema_id": "roleplay_output",
+    "llm_profile": "roleplay",
+    "accent_color": "#E92626",
+    "avatar_filename": "unclered.png",
+    "enable_tts": true,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    }
+}

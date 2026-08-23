@@ -1,0 +1,109 @@
+                                                                            ----INPUT----
+好。字面意思：写一个包含 METADATA 信封的测试文件，用 METADATA 信封 apply 它。
+
+:::FILE
+**验收测试 fixture — 包含 METADATA 信封的 raw response，用于验证 FenceTracker 不误判**
+# path
+"tests/fixtures/case_metadata_in_code_block.txt"
+# code
+```
+-INPUT-
+Here is an example of the envelope format:
+
+```markdown
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]}
+```
+<<</METADATA>>>
+```
+
+And here is my actual tool call:
+
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "read_file", "args": {"path": "src/conductor.py"}}]}
+```
+<<</METADATA>>>
+
+-metadata_json-
+{"tool_calls": [{"tool": "read_file", "args": {"path": "src/conductor.py"}}]}
+
+-speech_content-
+Here is an example of the envelope format:
+
+```markdown
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]}
+```
+<<</METADATA>>>
+```
+
+And here is my actual tool call:
+```
+:::
+
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "apply_diffs", "args": {"final": true, "stop_on_failure": false}}]}
+```
+<<</METADATA>>>
+                                                                            ----metadata_json----
+{"tool_calls": [{"tool": "apply_diffs", "args": {"final": true, "stop_on_failure": false}}]}
+                                                                            ----speech_content----
+好。字面意思：写一个包含 METADATA 信封的测试文件，用 METADATA 信封 apply 它。
+
+file block
+                                                                            ----raw_minus_cognition----
+好。字面意思：写一个包含 METADATA 信封的测试文件，用 METADATA 信封 apply 它。
+
+:::FILE
+**验收测试 fixture — 包含 METADATA 信封的 raw response，用于验证 FenceTracker 不误判**
+# path
+"tests/fixtures/case_metadata_in_code_block.txt"
+# code
+```
+-INPUT-
+Here is an example of the envelope format:
+
+```markdown
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]}
+```
+<<</METADATA>>>
+```
+
+And here is my actual tool call:
+
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "read_file", "args": {"path": "src/conductor.py"}}]}
+```
+<<</METADATA>>>
+
+-metadata_json-
+{"tool_calls": [{"tool": "read_file", "args": {"path": "src/conductor.py"}}]}
+
+-speech_content-
+Here is an example of the envelope format:
+
+```markdown
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "ls"}}]}
+```
+<<</METADATA>>>
+```
+
+And here is my actual tool call:
+```
+:::
+
+<<<METADATA>>>
+```json
+{"tool_calls": [{"tool": "apply_diffs", "args": {"final": true, "stop_on_failure": false}}]}
+```
+<<</METADATA>>>
+

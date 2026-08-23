@@ -11,11 +11,13 @@
     <link rel="stylesheet" href="/static/css/katex.min.css">
     <script src="/static/js/katex.min.js"></script>
     <script src="/static/js/auto-render.min.js"></script>
-    <!--
-    -->
     <link rel="stylesheet" href="/static/css/atom-one-dark.min.css">
     <script src="/static/js/highlight.min.js"></script>
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <script type="module">
+        import { Chess } from '/static/chess/chess.js';
+        window.Chess = Chess;
+    </script>
 </head>
 
 <body>
@@ -23,11 +25,11 @@
     <div class="global-top-bar">
         <div class="tabs">
             <button class="tab-button active" data-target="chat-workspace" data-workspace="roleplay"
-                data-theme-color="#0A84FFFF">Chat</button>
+                data-theme-color="#1B79E4">聊天</button>
             <button class="tab-button" data-target="reader-workspace" data-workspace="reader"
-                data-theme-color="#40AC5BFF">Reader</button>
+                data-theme-color="#40AC5B">阅读器</button>
             <button class="tab-button" data-target="project-workspace" data-workspace="project"
-                data-theme-color="#343D47FF">Project</button>
+                data-theme-color="#3C6F75">工程</button>
         </div>
         <div class="global-controls">
             <button id="open-settings-panel-btn" title="Global Settings">
@@ -71,11 +73,34 @@
             <div class="workspaces-container">
                 <!-- 聊天工作区 -->
                 <div id="chat-workspace" class="workspace active">
-                    <div id="chat-history" class="chat-history">
-                        <!-- Messages will be populated by JS -->
+                    <div id="chat-history-wrap" class="chat-history-wrap">
+                        <div id="chat-history" class="chat-history">
+                            <!-- Messages will be populated by JS -->
+                        </div>
+                        <div id="chat-scroll-actions" class="chat-scroll-actions">
+                            <button id="scroll-to-top-button" class="chat-scroll-action scroll-top" title="回到顶部" aria-label="回到顶部">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <line x1="12" y1="19" x2="12" y2="5"></line>
+                                    <polyline points="5 12 12 5 19 12"></polyline>
+                                </svg>
+                            </button>
+                            <button id="scroll-to-bottom-button" class="chat-scroll-action scroll-bottom" title="回到最新消息" aria-label="回到最新消息">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                                    <polyline points="19 12 12 19 5 12"></polyline>
+                                </svg>
+                            </button>
+                        </div>
                     </div>
-                    <button id="stop-generation-button">Stop Generating</button>
-                    <div class="input-area">
+                    <div id="generation-controls" style="display: none;">
+                        <button id="stop-generation-button" title="Stop Generation">
+                            <span style="font-size: 18px;">⏹</span> Stop
+                        </button>
+                        <button id="pause-after-completion-button" title="Pause After Completion">
+                            <span style="font-size: 18px;">⏸</span> Pause
+                        </button>
+                    </div>
+                    <div id="chat-input-area" class="input-area">
                         <div id="attachment-rail" class="attachment-rail"></div>
                         <div class="input-controls-top">
                             <div id="stt-status-indicator"
@@ -85,18 +110,19 @@
                                 </div>
                                 <span id="stt-status-text">IDLE</span>
                             </div>
+                            <!-- 角色选择器 -->
+                            <div style="display: flex; align-items: center; gap: 4px;">
+                                <label for="user-role-select" style="font-size: 12px; color: var(--text-secondary);">Role:</label>
+                                <select id="user-role-select" style="background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; padding: 2px 4px; font-size: 12px;">
+                                    <option value="User">User</option>
+                                </select>
+                            </div>
                             <!-- 上下文注入按钮 -->
-                            <button id="inject-context-btn" class="mini-icon-btn" title="Inject Context from Manifest">
-                                <span class="icon">CTX</span>
-                            </button>
+                            <button id="inject-context-btn" class="mini-icon-btn inject" title="Inject Context from Manifest">Inject</button>
                             <!-- 总结并剪枝按钮 -->
-                            <button id="prune-context-btn" class="mini-icon-btn" title="Summarize & Prune Now">
-                                <span class="icon">PRN</span>
-                            </button>
+                            <button id="prune-context-btn" class="mini-icon-btn prune" title="Summarize & Prune Now">Prune</button>
                             <!-- 清理上下文按钮 -->
-                            <button id="clear-context-btn" class="mini-icon-btn" title="Clear Context (New Start)">
-                                <span class="icon">CLR</span>
-                            </button>
+                            <button id="clear-context-btn" class="mini-icon-btn clear" title="Clear Context (New Start)">Clear</button>
                             <div class="interaction-mode-control" style="display: flex; align-items: center; gap: 8px;">
                                 <label for="interaction-mode-toggle"
                                     style="font-size: 12px; color: var(--text-secondary); cursor: pointer;">Chat
@@ -115,12 +141,19 @@
                                     <span class="slider round"></span>
                                 </label>
                             </div>
+                            <div class="tool-recall-control" style="display: flex; align-items: center; gap: 8px;">
+                                <label for="tool-recall-toggle"
+                                    style="font-size: 12px; color: var(--text-secondary); cursor: pointer;">Tool
+                                    Auto-Recall</label>
+                                <label class="switch">
+                                    <input type="checkbox" id="tool-recall-toggle" checked>
+                                    <span class="slider round"></span>
+                                </label>
+                            </div>
                         </div>
                         <textarea id="input-box" placeholder="..."></textarea>
                         <button id="cancel-edit-button">Cancel</button>
-                        <button id="stop-generation-button" title="Stop Generation" style="display: none;">
-                            <span style="font-size: 18px;">⏹</span>
-                        </button>
+
                         <button id="send-button" title="Send">
                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
                                 <path
@@ -167,7 +200,15 @@
                                 <button id="save-summary-button">Save Now</button>
                             </div>
                         </div>
-                        <textarea id="md-editor-textarea" spellcheck="false"></textarea>
+                        <div class="md-editor-body">
+                            <div class="md-editor-pane md-editor-pane-left">
+                                <textarea id="md-editor-textarea" spellcheck="false"></textarea>
+                            </div>
+                            <div class="md-editor-divider" id="md-editor-divider"></div>
+                            <div class="md-editor-pane md-editor-pane-right">
+                                <div id="md-editor-preview" class="md-editor-preview"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -189,7 +230,6 @@
                     </div>
                     <hr>
                     <button type="button" id="delete-session-button">Delete This Session</button>
-                    <button id="restart-button">Restart Backend</button>
                 </div>
             </div>
         </div>
@@ -221,6 +261,19 @@
                         <option value="kokoro">Kokoro</option>
                     </select>
                 </div>
+
+                <!-- Silero VAD Sensitivity 滑条 -->
+                <div class="setting-item">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <label for="panel-silero-sensitivity-slider" style="margin: 0;">Silero VAD Sensitivity</label>
+                        <span id="panel-silero-sensitivity-value" style="color: var(--accent-color); font-weight: bold;">0.50</span>
+                    </div>
+                    <input type="range" min="0.0" max="1.0" step="0.01" id="panel-silero-sensitivity-slider"
+                        class="settings-slider">
+                    <div style="font-size: 11px; color: var(--text-secondary); margin-top: 4px;">
+                        Lower = more sensitive (catches whispers). Higher = less sensitive (fewer false positives).
+                    </div>
+                </div>
             </div>
 
             <div class="settings-group">
@@ -238,15 +291,67 @@
                             <span class="slider round"></span>
                         </label>
                     </div>
-                    <label for="panel-global-model-select">Model</label>
-                    <select id="panel-global-model-select" class="settings-select">
-                        <!-- Options will be populated by JS -->
+                    <label for="panel-global-override-provider-select" style="margin-top: 8px;">Provider</label>
+                    <select id="panel-global-override-provider-select" class="settings-select">
+                        <!-- Populated by JS -->
                     </select>
+                    <label for="panel-global-model-select" style="margin-top: 8px;">Model</label>
+                    <select id="panel-global-model-select" class="settings-select">
+                        <!-- Populated by JS -->
+                    </select>
+                </div>
+
+                <!-- 全局 Temperature 覆盖 -->
+                <div class="setting-item">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                        <label for="panel-global-temperature-slider" style="margin-bottom: 0;">Global Temperature</label>
+                        <span id="panel-global-temperature-value" style="color: var(--accent-color); font-weight: bold;">0.5</span>
+                    </div>
+                    <input type="range" min="0.0" max="2.0" step="0.1" id="panel-global-temperature-slider" class="settings-slider">
+                </div>
+
+                <!-- 全局 Max Output Tokens 覆盖 -->
+                <div class="setting-item">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                        <label for="panel-global-max-tokens-slider" style="margin-bottom: 0;">Max Output Tokens</label>
+                        <span id="panel-global-max-tokens-value" style="color: var(--accent-color); font-weight: bold;">8000</span>
+                    </div>
+                    <input type="range" min="256" max="32768" step="256" value="8000" id="panel-global-max-tokens-slider" class="settings-slider">
+                </div>
+
+                <!-- Inject System Time 开关 -->
+                <div class="setting-item">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <label for="panel-systime-toggle" style="margin-bottom: 0; cursor: pointer;">Inject System Time</label>
+                        <label class="switch">
+                            <input type="checkbox" id="panel-systime-toggle">
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <div style="font-size: 11px; color: var(--text-secondary); margin-top: 4px;">
+                        Injects current local time into the LLM context.
+                    </div>
+                </div>
+            </div>
+            <div class="settings-group">
+                <h4 class="settings-group-title">LLM Profiles</h4>
+                <div class="setting-item">
+                    <button id="edit-llm-profiles-btn" class="add-agent-button" style="border-style: solid;">Edit LLM
+                        Profiles...</button>
+                </div>
+                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 4px;">
+                    Named model/parameter presets referenced by each Agent's Blueprint (llm_profile).
                 </div>
             </div>
             <div class="setting-item">
                 <button id="manage-external-projects-btn" class="add-agent-button" style="border-style: solid;">Manage
                     External Projects...</button>
+            </div>
+            <div class="setting-item">
+                <button id="restart-button" class="add-agent-button" style="border-style: solid; background-color: #c93c3c; color: white; border-color: #a12f2f;">Restart Backend</button>
+            </div>
+            <div class="setting-item">
+                <button id="view-raw-logs-btn" class="add-agent-button" style="border-style: solid;">View Raw LLM Responses...</button>
             </div>
             </p>
             <hr>
@@ -326,7 +431,26 @@
             <li id="context-menu-edit">Edit Message</li>
             <li id="context-menu-read-aloud">Read Aloud</li>
             <li class="separator"></li>
+            <li id="context-menu-branch">Branch from here</li>
+            <li class="separator"></li>
+            <li id="context-menu-revert">Revert Chat History to here</li>
             <li id="context-menu-delete">Delete Message</li>
+            <li class="separator"></li>
+            <li id="context-menu-apply-all">Apply All</li>
+            <li id="context-menu-rollback">Code Rollback (Apply Edit)</li>
+            <li class="separator"></li>
+            <li id="context-menu-log-inspiration">Log Inspiration</li>
+            <li class="separator"></li>
+            <li id="context-menu-play-chess">Play Chess</li>
+            <li id="context-menu-load-board">Load Board</li>
+        </ul>
+
+    </div>
+
+    <!-- Agent 列表的右键菜单 -->
+    <div id="agent-context-menu">
+        <ul>
+            <li id="context-menu-copy-invoke-context">Copy Invoke Context</li>
         </ul>
     </div>
 
@@ -336,6 +460,7 @@
             <li id="context-menu-new-folder">New Folder...</li>
             <li id="context-menu-new-session">New Session</li>
             <li id="context-menu-rename-node">Rename...</li>
+            <li id="context-menu-fork-session">Fork</li>
             <li class="separator"></li>
             <li id="context-menu-delete-node">Delete</li>
         </ul>
@@ -345,9 +470,64 @@
     <div id="session-context-menu">
         <ul>
             <li id="context-menu-rename-session">Rename...</li>
+            <li id="context-menu-fork-session">Fork</li>
             <li class="separator"></li>
             <li id="context-menu-delete-session">Delete</li>
         </ul>
+    </div>
+
+    <!-- Log Inspiration Modal -->
+    <div id="log-inspiration-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content" style="max-width: 640px; max-height: 85vh;">
+            <div class="modal-header">
+                <h3>Log Inspiration</h3>
+                <button id="close-log-inspiration-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
+                <div>
+                    <div style="font-size: 12px; color: var(--text-secondary); font-weight: 600; margin-bottom: 6px;">Selected Text</div>
+                    <div id="inspiration-selected-text" style="padding: 10px; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; font-size: 13px; color: var(--text-primary); max-height: 100px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;"></div>
+                </div>
+                <div>
+                    <div style="font-size: 12px; color: var(--text-secondary); font-weight: 600; margin-bottom: 6px;">Context (for storage)</div>
+                    <div id="inspiration-context-display" style="padding: 10px; background: var(--bg-deep-dark); border: 1px solid var(--border-color); border-radius: 6px; font-size: 12px; color: var(--text-secondary); max-height: 240px; overflow-y: auto; line-height: 1.6;"></div>
+                </div>
+                <div>
+                    <div style="font-size: 12px; color: var(--text-secondary); font-weight: 600; margin-bottom: 6px;">Your comment (optional)</div>
+                    <textarea id="inspiration-comment-input" placeholder="Why is this interesting? What does it remind you of?" style="width: 100%; min-height: 60px; padding: 8px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 6px; font-size: 13px; resize: vertical; font-family: var(--font-family);"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="cancel-log-inspiration-btn" style="padding: 8px 16px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 6px; cursor: pointer; margin-right: 8px;">Cancel</button>
+                <button id="confirm-log-inspiration-btn" class="modal-button-primary">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Inspiration Results Sidebar (floating panel) -->
+    <div id="inspiration-sidebar" class="inspiration-sidebar" style="display: none;">
+        <div class="inspiration-sidebar-header">
+            <h3>Inspiration Log</h3>
+            <button id="close-inspiration-sidebar-btn">&times;</button>
+        </div>
+        <div id="inspiration-results-list" class="inspiration-results-list">
+            <div style="padding: 16px; color: var(--text-secondary); font-size: 13px; text-align: center;">No inspirations logged yet.</div>
+        </div>
+    </div>
+
+    <!-- Floating button to open inspiration sidebar -->
+    <button id="inspiration-sidebar-toggle" class="inspiration-sidebar-toggle" title="Inspiration Log">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+            <path d="M2 17l10 5 10-5"/>
+            <path d="M2 12l10 5 10-5"/>
+        </svg>
+    </button>
+
+    <!-- Inspiration toast (clickable to open sidebar) -->
+    <div id="inspiration-toast" class="inspiration-toast" style="display: none;">
+        <span id="inspiration-toast-text">Inspiration response ready</span>
+        <button id="open-inspiration-sidebar-btn" class="inspiration-toast-btn">View</button>
     </div>
 
     <div id="toast-container"></div>
@@ -392,6 +572,25 @@
         </div>
     </div>
 
+    <!-- LLM Profiles 编辑器模态框：列表由 renderLlmProfilesModal() 动态渲染 -->
+    <div id="llm-profiles-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content" style="max-width: 720px; max-height: 85vh;">
+            <div class="modal-header">
+                <h3>LLM Profiles</h3>
+                <button id="close-llm-profiles-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 12px; color: var(--text-secondary);">
+                    重命名或删除 profile 会使引用它的 Agent 失效，需同步更新对应 Blueprint 的 llm_profile 字段。
+                </p>
+                <div id="llm-profiles-list"></div>
+            </div>
+            <div class="modal-footer" style="text-align: left;">
+                <button id="add-llm-profile-btn" class="modal-button-primary">+ Add Profile</button>
+            </div>
+        </div>
+    </div>
+
     <div id="external-projects-modal-overlay" class="workflow-modal-overlay">
         <div class="workflow-modal-content">
             <div class="modal-header">
@@ -411,6 +610,35 @@
     </div>
 
     <!-- Random Speaker Settings Modal -->
+    <!-- Apply All 浮窗（非模态） -->
+    <div id="apply-all-panel" class="apply-all-panel" style="display: none;">
+        <div class="apply-all-header">
+            <h3 id="apply-all-title">Apply All</h3>
+            <span id="apply-all-progress"></span>
+        </div>
+        <div id="apply-all-status-list" class="apply-all-status-list">
+            <!-- 动态填充 -->
+        </div>
+        <div class="apply-all-footer">
+            <button id="apply-all-exit-btn">Exit</button>
+            <button id="apply-all-next-btn">Next →</button>
+        </div>
+    </div>
+
+    <div id="note-to-user-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content">
+            <div class="modal-header">
+                <h3>纸条</h3>
+            </div>
+            <div class="modal-body" id="note-to-user-modal-body">
+                <!-- 纸条内容由JS填充 -->
+            </div>
+            <div class="modal-footer">
+                <button id="close-note-to-user-modal-btn" class="modal-button-primary">确认</button>
+            </div>
+        </div>
+    </div>
+
     <div id="random-settings-modal-overlay" class="workflow-modal-overlay">
         <div class="workflow-modal-content">
             <div class="modal-header">
@@ -439,7 +667,111 @@
         </div>
     </div>
 
+    <!-- Invoke Context 导出兜底模态框（剪贴板写入失败时显示） -->
+    <div id="invoke-context-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content" style="max-width: 900px;">
+            <div class="modal-header">
+                <h3>Invoke Context</h3>
+                <button id="close-invoke-context-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 8px; min-height: 300px;">
+                <pre id="invoke-context-content" class="raw-logs-content"></pre>
+            </div>
+            <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 8px;">
+                <button id="copy-invoke-context-btn" class="modal-button-primary">Copy</button>
+            </div>
+        </div>
+    </div>
 
+    <!-- Raw LLM Responses 查看器模态框 -->
+    <div id="raw-logs-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content" style="max-width: 900px;">
+            <div class="modal-header">
+                <h3>Raw LLM Responses</h3>
+                <button id="close-raw-logs-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 8px; min-height: 300px;">
+                <!-- Tab 导航栏 -->
+                <div id="raw-logs-tab-bar" class="raw-logs-tab-bar">
+                    <!-- 由 JS 动态渲染 -->
+                </div>
+                <!-- 内容显示区 -->
+                <pre id="raw-logs-content" class="raw-logs-content">Loading...</pre>
+            </div>
+            <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 8px;">
+                <button id="copy-raw-log-btn" class="modal-button-primary">Copy</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Session Summary 查看器模态框 -->
+    <div id="session-summary-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content" style="max-width: 700px;">
+            <div class="modal-header">
+                <h3>Session Summary</h3>
+                <button id="close-session-summary-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 8px; min-height: 200px;">
+                <div id="session-summary-content" class="raw-logs-content">Loading...</div>
+            </div>
+            <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 8px;">
+                <button id="copy-session-summary-btn" class="modal-button-primary">Copy</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 纸条编辑器模态框 -->
+    <div id="note-editor-modal-overlay" class="workflow-modal-overlay">
+        <div class="workflow-modal-content" style="max-width: 960px;">
+            <div class="modal-header">
+                <h3 id="note-editor-modal-title">Notes for Agent</h3>
+                <button id="close-note-editor-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body" style="display: flex; gap: 16px; min-height: 350px;">
+                <!-- 左侧 Private State 面板 -->
+                <div id="private-state-panel" style="width: 240px; flex-shrink: 0; border-right: 1px solid var(--border-color); padding-right: 12px; display: flex; flex-direction: column; gap: 8px;">
+                    <div style="font-size: 12px; color: var(--text-secondary); font-weight: bold;">Private State</div>
+                    <textarea id="private-state-textarea" placeholder="Edit private state..." style="flex: 1; min-height: 200px; padding: 8px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 4px; font-size: 11px; resize: vertical; font-family: monospace; white-space: pre; tab-size: 2;"></textarea>
+                    <button id="save-private-state-btn" style="padding: 6px 16px; background: var(--accent-color); color: white; border: none; border-radius: 4px; cursor: pointer; align-self: flex-end;">Save Private State</button>
+                </div>
+                <!-- 中间纸条列表 -->
+                <div id="note-list-panel" style="width: 180px; flex-shrink: 0; border-right: 1px solid var(--border-color); padding-right: 12px; overflow-y: auto;">
+                    <div id="note-list-container"></div>
+                    <button id="add-new-note-btn" style="width: 100%; margin-top: 8px; padding: 6px; background: var(--bg-surface); border: 1px dashed var(--border-color); color: var(--text-secondary); border-radius: 4px; cursor: pointer;">+ New Note</button>
+                </div>
+                <!-- 右侧编辑区 -->
+                <div id="note-editor-panel" style="flex: 1; display: flex; flex-direction: column; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <label style="font-size: 12px; color: var(--text-secondary); white-space: nowrap;">Title:</label>
+                        <input type="text" id="note-title-input" placeholder="Note title (required)" style="flex: 1; padding: 4px 8px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 4px; font-size: 13px;">
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <label style="font-size: 12px; color: var(--text-secondary); white-space: nowrap;">From:</label>
+                        <input type="text" id="note-from-input" style="flex: 1; padding: 4px 8px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 4px; font-size: 13px;" value="user">
+                    </div>
+                    <textarea id="note-content-textarea" placeholder="Write your note here..." style="flex: 1; min-height: 120px; padding: 8px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 4px; font-size: 13px; resize: vertical;"></textarea>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <label style="font-size: 12px; color: var(--text-secondary); white-space: nowrap;">Duration:</label>
+                        <input type="range" min="1" max="5" value="3" id="note-duration-slider" style="flex: 1;">
+                        <input type="number" id="note-duration-input" value="3" min="1" style="width: 60px; padding: 4px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 4px; font-size: 13px;">
+                    </div>
+                    <div id="note-advice-result" style="display: none; padding: 8px; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 4px; font-size: 12px; color: var(--text-secondary); max-height: 100px; overflow-y: auto;"></div>
+                    <div style="display: flex; justify-content: space-between; gap: 8px;">
+                        <button id="delete-note-btn" style="padding: 6px 16px; background: #c93c3c; color: white; border: none; border-radius: 4px; cursor: pointer;">Delete</button>
+                        <div style="display: flex; gap: 8px;">
+                            <button id="ai-advise-note-btn" style="padding: 6px 16px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 4px; cursor: pointer;">AI Advise</button>
+                            <button id="save-note-btn" style="padding: 6px 16px; background: var(--accent-color); color: white; border: none; border-radius: 4px; cursor: pointer;">Save</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/util.js"></script>
+    <script src="/static/js/message-renderer.js"></script>
+    <script src="/static/js/chess-module.js"></script>
+    <script src="/static/js/quick-prompt-inject.js"></script>
     <script src="/static/js/app.js"></script>
 </body>
 

@@ -1,0 +1,13 @@
+                                                                            ----INPUT----
+[Engineer](ID: 821): 和上次一样的情况：`test_no_cognition_raw_unchanged` 是我之前写的单元测试，断言"无 COGNITION 时 raw_minus_cognition 不变"。但你的新 fixture `formulaicEnvelop` 确立了 SPEECH 标签应该被剥离。两者矛盾。
+
+fixture 通过，那个旧单元测试失败。你来处理还是需要我更新它？
+                                                                            ----metadata_json----
+                                                                            ----speech_content----
+和上次一样的情况：`test_no_cognition_raw_unchanged` 是我之前写的单元测试，断言"无 COGNITION 时 raw_minus_cognition 不变"。但你的新 fixture `formulaicEnvelop` 确立了 SPEECH 标签应该被剥离。两者矛盾。
+
+fixture 通过，那个旧单元测试失败。你来处理还是需要我更新它？
+                                                                            ----raw_minus_cognition----
+和上次一样的情况：`test_no_cognition_raw_unchanged` 是我之前写的单元测试，断言"无 COGNITION 时 raw_minus_cognition 不变"。但你的新 fixture `formulaicEnvelop` 确立了 SPEECH 标签应该被剥离。两者矛盾。
+
+fixture 通过，那个旧单元测试失败。你来处理还是需要我更新它？

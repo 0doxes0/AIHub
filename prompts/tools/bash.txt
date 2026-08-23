@@ -1,0 +1,6 @@
+- bash — run a shell command in the project root (bash on this system).
+  args: {"command": "ls -la src/", "timeout": 30}
+  Use for listing directories, running scripts, git status, API calls, etc. Single-use only, no long-running commands.
+  Don't use '\' for path in bash commands! Use / instead.
+  Never run server, watcher, background processes here, tell the user to do it instead.
+  Never use bash to modify code. 

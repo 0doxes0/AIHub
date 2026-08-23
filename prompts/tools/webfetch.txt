@@ -1,0 +1,3 @@
+- webfetch — fetch a URL and return its text content (HTML stripped).
+  args: {"url": "https://example.com"}
+  bash/read_file/webfetch outputs are never truncated. However, if the output exceeds 40,000 chars, the agent loop will pause and the user will be notified to review the result before continuing.

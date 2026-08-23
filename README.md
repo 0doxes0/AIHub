@@ -1,20 +1,19 @@
-# AI Hub: A Workflow Accelerator
+## This Workspace: Two Projects
+
+This workspace contains two independent but integrated projects:
+
+1. **AI Hub** — the workflow accelerator, at the repository root.
+   - File entry point: `.ai_hub/context.manifest`
+   - Full project document: `.ai_hub/sessions/v6.3 Side B/summary.md`
+2. **Knowledge Graph** — the knowledge-graph system, under `knowledge-graph/`.
+   - Entry document: `.ai_hub/sessions/v6.3/summary.md`
+
+Unless specified otherwise, user requests here default to AI Hub.
+
 
 > This is a personal project aimed at building a **customizable workflow accelerator**. Its purpose is to complete complex, AI-collaborative tasks in the shortest time, with the lowest cognitive load and operational cost.
 
-## Core Intent & Philosophy
-
-### **The Goal**
-It is a one-stop platform that deeply integrates voice (STT/TTS), global hotkeys, and customizable workflows, designed to blend AI into various user tasks, be it engineering, creative writing, or information processing.
-
-### **On Prompt Engineering**
-The platform is built to facilitate iterative prompt engineering strategies, improving LLM performance & accountability, while maintaining manual control. However, there's the inherent limitation: **each combination of task and model still requires its own tuning, and prompt engineering cannot solve fundamental cognitive issues.**
-
-### **Project Scope**
-Due to limitations in time and current LLM capabilities, the project's priority is on maintenance and Quality of Life improvements, pausing the introduction of new, disruptive complexities.
-
-
-## How It Accelerates: The Core Pillars
+## How It Accelerates
 
 ### **I. Instant & Multimodal Interaction**
 The system uses **Voice-First** interaction (STT/TTS) as its core method to reduce the delay associated with typing. It also supports multimodal interaction, such as sending images by pasting.
@@ -35,6 +34,11 @@ The layered architecture (`Workspace` -> `Workflow` -> `Agent`) allows for the a
 *   **Project Space**: The core is **white-box engineering**. The AI acts as an assistant whose thought processes and decision-making must be transparent and traceable. The UI is organized around a `Project -> Branch -> Session` tree structure and integrated with `summary.md` documents and `context.manifest`.
 *   **Roleplay Space**: The core is **believable role-playing**. The AI acts as a character, maintaining behavioral consistency through its `private_state` (subjective STM).
 
+### **III. Agentic Tool Loop**
+Project agents can take real actions through a supervised tool loop. Tools (`bash`, `read_file`, `grep`, `glob`, `webfetch`) are requested via `<<<METADATA>>> tool_calls`; a diff-based `apply_diffs` engine handles code edits with backup and rollback. The loop runs until the agent stops requesting tools or a circuit breaker trips (`max_tool_rounds`, repeated diff failures, or oversized retrieved context).
+
+### **IV. Frontend orchestration**
+Useful shortcuts like message edit / delete / pin / fork / branch, plus Note-based instruction memory for remind, memory and quick prototype and quick prompt injection as skills. Tune LLM behaviour and fix workflow breakdown on-spot. 
 
 ## Engineering-Centric Context Management
 
@@ -46,13 +50,15 @@ The layered architecture (`Workspace` -> `Workflow` -> `Agent`) allows for the a
 ## Intelligent Memory & Architecture
 
 ### **Combating Amnesia**
-A **Layered Memory System (LTM/MTM/STM)** is designed to fight against the context window limitations of LLMs. The `summary.md` (MTM) and a future vector database (LTM) are the primary tools for this.
+A **Layered Memory System (LTM/MTM/STM)** is designed to fight against the context window limitations of LLMs. The `summary.md` (MTM) and knowledge graph (LTM) are the primary tools for this. The later two are expected to be maintained by human, with good practice and factural checking.
 
 ### **Cost Control**
 API costs are minimized through a strict **cache-layering strategy** and a **background memory compression** mechanism.
 
 ### **Envelope Protocol**
-The current method for structuring LLM outputs. All AI responses are organized within envelopes like `[[[SPEECH]]]`, `[[[COGNITION]]]`, and `[[[METADATA]]]`, providing a powerful, iterable way to facilitate the AI's "thinking".
+An optional, per-agent output structure. When enabled (`agent.envelope`), responses are organized into tagged blocks delimited by triple angle brackets: `<<<COGNITION>>>`, `<<<SPEECH>>>`, `<<<METADATA>>>`.
+
+The trade-off: envelopes give weaker models a stable output boundary, but on strong models with native thinking and tools they can constrain reasoning depth. Set `envelope` per agent to pick the right mode.
 
 ***
 
@@ -62,7 +68,7 @@ The current method for structuring LLM outputs. All AI responses are organized w
 
 Before you get your shoes wet: This is a personal purposed project and there will be language and potentially dependency issues. This project has only been tested in a Windows and Anaconda/Miniconda environment; it has not been tested on any other environment. Although AI may help with that, be prepared, this will take time and space. The entire setup will occupy over 10GB of disk space.
 
-This project currently has limited native LLM API support (only Poe and Google Gemini), limited language support (Only in Chinese, English, and Japanese), and a specific set of local STT (Whisper) and TTS (Kokoro) models which requires a good graphic card. Integrating any other services/models will require you to write your own code.
+This project currently has support for Chat Completion API providers (`openAI Compatible`, `gemini`, `deepseek`) with models selected by `provider:model_id` keys, limited language support (Chinese, English, and Japanese only), and a specific set of local STT (Whisper) and TTS (Kokoro) models which requires a good graphic card. Integrating any other services/models will require you to write your own code.
 
 ### **1. Prerequisites & External Dependencies**
 
@@ -100,7 +106,7 @@ The final installation steps differs depending on whether you need TTS Japanese 
 *   **If you DO need Japanese TTS support:**
     You must complete the following steps in order **before** installing the main requirements:
     1.  Ensure your PC has a C++ compilation environment (e.g., Visual Studio Build Tools).
-    2.  Open `requirements.txt` and uncomment the 4 lines in the middle for the Japanese-specific packages.
+    2.  Open `requirements.txt` and uncomment the 3 lines in the middle for the Japanese-specific packages.
     3. Now install all project dependencies.
         ```bash
         pip install -r requirements.txt
@@ -122,21 +128,13 @@ The final installation steps differs depending on whether you need TTS Japanese 
 
 2.  **Set API Keys**
 
-    Now run `start_ai_hub.bat`. The first time you run the application, it will create a `config.py` file and exit. You must open this file and paste in your API keys for the services you intend to use (Poe or Google).
-
-3.  **Select an API Executor**
-
-    The code is defaulted to use Google Gemini. There is no UI to switch between LLM APIs. If you want to use Poe or add other APIs, you must do this manually in the source code:
-    *   Open `src/conductor.py`.
-    *   Locate the section near the top marked with the `switch APIs` comment.
-    *   Comment and uncomment the `import` lines to select your desired executor (e.g., `gemini_executor` for Google or `llm_executor` for Poe).
-    *   If you wish to add support for other APIs, implement your own executor class.
+    API keys are stored in `config/providers.py`. Set the `*_API_KEY` values for the services you intend to use (OpenAI compatible, Google Gemini, or DeepSeek). Which model an agent actually calls is resolved through **LLM profiles** in `settings.json`; agents reference a named profile rather than a raw model string. There is no one-click api integration yet.
 
 ### **5. First-Time Usage**
 
 1.  Run `start_ai_hub.bat`. You can check the console window to ensure all services have started without critical errors.
 2.  Open your browser and navigate to the webUI, the default address is `http://127.0.0.1:5000/`.
-3.  You should see the website and you are currently in chat mode. Click the `+` icon on the top left to create a new session. You will be prompted to select a "Workflow"; for a first test, you can choose "Daily Conversation".
+3.  You should see the website and you are currently in chat mode. Click the `+` icon on the top left to create a new session. You will be prompted to select a "Workflow"; for a first test, choose "日常闲聊" (the `simple_chat` workflow).
 4.  After the new session is created, select it from the list.
 5.  To verify your LLM setup, trigger a reply from the default agent, Kokoro. You can do this by typing a message  (or just let them start the conversation in Chinese) and clicking the "Reply" button next to her name under "Active Agents" on the right bar. If she responds, your LLM connection is working.
 6.  To have agents reply automatically after you send a message, you can enable the "Auto-Reply" toggle above the chat input box.
@@ -171,7 +169,7 @@ You just mounted your local project, but what can you do with it?
     *   By default, replies from role-playing agents (like Kokoro) are automatically converted to speech. Replies from project-mode agents are not, due to their potential length and inclusion of code.
     *   To have any message read aloud, right-click it and select "Read aloud".
     *   If you hear no audio, check the `tts` service logs in the console. You can also configure volume, playback rate, and language-specific synthesis speeds in **Global Settings > Audio**.
-    *   You can configure each character's voice in `blueprints\agents\(mode)\(agent name)\agent.json`, you will need to go to https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md and use one of the voices there, or use linear combinations of them. For example, the default voice for English is `0.4*af_heart + 0.6*zf_xiaoyi`.
+    *   You can configure each character's voice in `blueprints\agents\(mode)\(agent name)\agent.json` under `tts_config.voices` (separate `zh` / `en` / `ja` entries). Use one of the voices from https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md or linear combinations of them. For example, the default voice for English is `0.4*af_heart + 0.6*zf_xiaoyi`.
 
 ### **8. Conversation & Features**
 
@@ -204,12 +202,17 @@ The project's logic is organized into three key directories:
 
 #### **9.3 Customizing Agents**
 
-An "Agent" is a configurable AI character. Its definition lives in `blueprints/agents/{workspace}/{agent_id}/`.
+An "Agent" is a configurable AI character. Its definition lives in `blueprints/agents/{workspace}/{agent_id}/`. Agents from `project/` and `roleplay/` share the same format and can be mixed in any workflow.
 
-The core of an Agent is its `agent.json` file, which links its identity to its prompts. Key fields include:
+The core of an Agent is its `agent.json` file, which links its identity to prompts and an LLM profile. Key fields include:
 *   `persona_id`: Links to a file in `prompts/agents/personas/`, defining the Agent's personality ("who I am").
 *   `role_id`: Links to a file in `prompts/agents/roles/`, defining the Agent's current task ("what I do").
 *   `schema_id`: Links to a file in `prompts/agents/schemas/`, defining the required output format.
+*   `llm_profile`: The name of a profile in `settings.json`'s `llm_profiles` registry (e.g. `flash`, `coding`). This — not a raw model string — decides which model the agent calls.
+*   `tools`: Tool names available to this agent (e.g. `["read_file", "grep", "glob", "bash", "webfetch"]`), consumed by the agentic loop.
+*   `envelope`: Whether this agent's responses use the envelope protocol (`true` by default).
+*   `model_specific_prompt`: Optional per-`provider:model_id` prompt overrides.
+*   `tts_config`: Voice selections (`voices.zh` / `voices.en` / `voices.ja`) when TTS is enabled.
 *   `avatar_filename`: The name of the image file (e.g., `avatar.png`) placed in the Agent's directory.
 *   `accent_color`: A hex color code for UI theming.
 
@@ -222,7 +225,13 @@ Key fields include:
 *   `display_name` & `description`: Text that appears in the UI when creating a new session.
 *   `default_active_agent_ids`: A list of Agent IDs that will be active by default in this workflow.
 *   `context_prompt_id`: Links to a file in `prompts/workflows/`, providing overarching context for the entire session.
-*   `director_prompt_id`: Links to a file in `prompts/directors/`, defining the instructions for the Director AI. You can ignore this if you're not ever planning on have an external validator.
+*   `director_prompt_id`: Links to a file in `prompts/directors/`, defining the instructions for the Director AI. You can ignore this if you're not planning on using an external validator.
+*   `settings_template`: Session defaults applied when the workflow is selected, including:
+    *   `max_tool_rounds`: Tool-loop budget per turn (`0` disables tool use).
+    *   `show_native_reasoning`: Whether native model reasoning is surfaced.
+    *   `inject_timestamp`: Whether the current time is injected into context.
+    *   `memory`: `max_context`, `keep_context`, `consolidation_threshold`, and `mode` (`private_per_agent` or `public_shared`).
+    *   `director`: `invocation_interval` (0 disables) and `model`.
 
 You can play with it and prompt engineer any workflow/interactions that you want. The process is iterative and the potential for customization is huge.
 

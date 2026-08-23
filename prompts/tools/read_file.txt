@@ -1,0 +1,5 @@
+- read_file — read a file's contents with line numbers.
+  args: {"path": "relative/or/absolute/path", "start_line": 1, "end_line": 1000}
+  Defaults: start_line=1, end_line=start_line+999. Relative paths resolve against the project root.
+  Prefer reading full file when context is relevant. Don't extract snippets back and forth. 
+  **Never read the same file twice**, especially not for checking, this wastes time and token with zero gain. Only read twice when necessary.

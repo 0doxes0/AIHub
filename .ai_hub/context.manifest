@@ -1,30 +1,54 @@
 # Context Manifest
 # Add relative file paths here, one per line.
 
-# 1. 顶层架构与启动器
-run.py
-main.py
+# 进程启动器
+#run.py
 
-# 2. 核心业务逻辑
+# 转发器
+#main.py
+
+# 核心业务逻辑
 src/conductor.py
 
-# 3. 后台服务 (Services)
+# 对话数据管理
+src/session_manager.py
+
+# 后台服务 (Services)
 #src/services/stt_recorder_service.py
 #src/services/stt_whisper_service.py
 #src/services/tts_service.py
 #src/services/hotkey_service.py
 
-# 4. 执行单元 (Executors)
+# 执行单元 (Executors)
 #src/executors/stt_executor.py
-#src/executors/gemini_executor.py
 #src/executors/llm_executor.py
 #src/executors/tts_executor.py
 
-# 5. 前端文件
-src/web/templates/index.html
-src/web/static/css/style.css
-src/web/static/js/app.js
+# LLM 提供商 (Providers) 
+#src/providers/__init__.py
+#src/providers/base.py
+#src/providers/openai_provider.py
+#src/providers/gemini_provider.py
+#src/providers/deepseek_provider.py
 
-# 6. 杂项
-#src/utils/text_processing.py
-src/session_manager.py
+# agentic tool 执行
+src/tool_executor.py
+# Context注入器
+#src\utils\context_manifest_aggregator.py
+#缓存排序加载器
+#src\utils\context_prefix.py
+# Invoke Context 导出渲染器
+#src\utils\context_exporter.py
+# 总结者
+#src\memory_compressor.py
+
+# 前端文件
+# 主要逻辑
+src/web/static/js/app.js
+# 一键发送prompt消息(某种Skill变体)
+#src\web\static\js\quick-prompt-inject.js
+# 特殊需要时读取
+#src/web/templates/index.html
+#src/web/static/css/style.css
+#src/web/static/js/util.js
+#src/web/static/js/message-renderer.js

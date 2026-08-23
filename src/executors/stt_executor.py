@@ -52,11 +52,25 @@ class STTExecutor:
 
     def _start_recorder(self):
         cmd = [sys.executable, "-u", "src/services/stt_recorder_service.py"]
+        
+        # 从设置中读取 Silero sensitivity，传递给子进程
+        audio_settings = self.conductor.global_settings.get('audio', {})
+        silero_sensitivity = audio_settings.get('silero_sensitivity', 0.5)
+        cmd.extend(['--silero-sensitivity', str(silero_sensitivity)])
+        
         self.process = Popen(cmd, stdout=PIPE, stderr=PIPE, text=True, bufsize=1, encoding='utf-8', errors='replace')
-        print(f"[STT Executor] Recorder started (PID: {self.process.pid})")
+        print(f"[STT Executor] Recorder started (PID: {self.process.pid}, silero_sensitivity: {silero_sensitivity})")
         # 重新启动读取线程
         spawn(self._read_stdout)
         spawn(self._read_stderr)
+
+    def restart_recorder(self):
+        """重启录音机子进程（用于 sensitivity 等运行时参数变更时生效）"""
+        if self.process:
+            print("[STT Executor] Restarting recorder process for config change...")
+            self.process.terminate()
+            self.process = None
+        self._start_recorder()
 
     def run(self):
         print("[STT Executor] Manager Greenlet started.")

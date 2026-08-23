@@ -1,0 +1,6 @@
+                                                                            ----INPUT----
+先读一下当前 parser 的实际结构，再给方案——不猜。<|open|>tools<|sep|><|open|>call tool="read_file" index="1"<|sep|><|open|>argument key="path" type="string"<|sep|>src/response_processor.py<|close|>argument<|sep|><|close|>call<|sep|><|open|>call tool="read_file" index="2"<|sep|><|open|>argument key="path" type="string"<|sep|>src/utils/envelope_patterns.py<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
+                                                                            ----metadata_json----
+                                                                            ----speech_content----
+                                                                            ----raw_minus_cognition----
+先读一下当前 parser 的实际结构，再给方案——不猜。<|open|>tools<|sep|><|open|>call tool="read_file" index="1"<|sep|><|open|>argument key="path" type="string"<|sep|>src/response_processor.py<|close|>argument<|sep|><|close|>call<|sep|><|open|>call tool="read_file" index="2"<|sep|><|open|>argument key="path" type="string"<|sep|>src/utils/envelope_patterns.py<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>

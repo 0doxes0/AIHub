@@ -1,0 +1,57 @@
+                                                                            ----INPUT----
+程序能启动且 EOF 正常退出，但加载了 0 张卡。原因不是路径：它已定位到 `Design/cards`。`CardModels` 用的是 public fields，而 `System.Text.Json` 默认只反序列化属性；因此每个文件读出来都没有 `Id`，随后被加载器过滤掉。
+
+我会在反序列化配置中启用 `IncludeFields`，然后重新编译并测试 `list` 与 tag 查询。Unicode 框线乱码只出现在 Bash 捕获输出的编码层，不影响 Windows 终端正常使用。<<<METADATA>>>
+```json
+{
+  "tool_calls": [
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "Tools/CardConsole/Program.cs",
+        "start_line": 90,
+        "end_line": 145
+      }
+    }
+  ]
+}
+``` 
+<<</METADATA>>>
+                                                                            ----metadata_json----
+{
+  "tool_calls": [
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "Tools/CardConsole/Program.cs",
+        "start_line": 90,
+        "end_line": 145
+      }
+    }
+  ]
+}
+                                                                            ----speech_content----
+程序能启动且 EOF 正常退出，但加载了 0 张卡。原因不是路径：它已定位到 `Design/cards`。`CardModels` 用的是 public fields，而 `System.Text.Json` 默认只反序列化属性；因此每个文件读出来都没有 `Id`，随后被加载器过滤掉。
+
+我会在反序列化配置中启用 `IncludeFields`，然后重新编译并测试 `list` 与 tag 查询。Unicode 框线乱码只出现在 Bash 捕获输出的编码层，不影响 Windows 终端正常使用。
+                                                                            ----raw_minus_cognition----
+程序能启动且 EOF 正常退出，但加载了 0 张卡。原因不是路径：它已定位到 `Design/cards`。`CardModels` 用的是 public fields，而 `System.Text.Json` 默认只反序列化属性；因此每个文件读出来都没有 `Id`，随后被加载器过滤掉。
+
+我会在反序列化配置中启用 `IncludeFields`，然后重新编译并测试 `list` 与 tag 查询。Unicode 框线乱码只出现在 Bash 捕获输出的编码层，不影响 Windows 终端正常使用。
+
+<<<METADATA>>>
+```json
+{
+  "tool_calls": [
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "Tools/CardConsole/Program.cs",
+        "start_line": 90,
+        "end_line": 145
+      }
+    }
+  ]
+}
+```
+<<</METADATA>>>

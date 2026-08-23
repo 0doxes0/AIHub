@@ -1,0 +1,4 @@
+- glob — discover file paths by pattern without reading content. Supports ** recursive wildcards.
+  args: {"pattern": "src/**/*.py", "max_results": 200}
+  Defaults: max_results=200. Returns sorted relative paths. Use for "what files exist under X?" questions.
+  Output limit: 8,000 chars. If you see [Output truncated], narrow your pattern to a more specific subdirectory.

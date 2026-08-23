@@ -1,0 +1,22 @@
+{
+    "workflow_id": "social_chat",
+    "color": "#FC9EE7",
+    "display_name": "小窗私聊",
+    "description": "网上一对一对话",
+    "context_prompt_id": "social_chat",
+    "director_prompt_id": "simple_chat",
+    "settings_template": {
+        "max_tool_rounds": 0,
+        "inject_timestamp": false, 
+        "memory": {
+            "max_context": 60,
+            "keep_context": 15,
+            "consolidation_threshold": 4,
+            "mode": "private_per_agent" 
+        },
+        "director": {
+            "invocation_interval": 10,
+            "model": "gpt-4.1-mini"
+        }
+    }
+}

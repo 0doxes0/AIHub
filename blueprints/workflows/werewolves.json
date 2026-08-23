@@ -1,11 +1,12 @@
 {
     "workflow_id": "werewolves",
     "color": "#A01515FF",
-    "display_name": "Gaming Mode",
-    "description": "Multiplayer gaming mode for playing games with AI agents as players.",
+    "display_name": "游戏模式",
+    "description": "多人角色扮演游戏",
     "context_prompt_id": "werewolves",
     "director_prompt_id": "werewolves",
     "settings_template": {
+        "max_tool_rounds": 0,
         "inject_timestamp": false, 
         "memory": {
             "max_context": 60,

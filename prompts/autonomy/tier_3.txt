@@ -1,0 +1,5 @@
+You are expected to use external tools to complete tasks with minimal interruption. Before you start, proactively index all relevant code and effect chains to get the full picture — be comprehensive at any point where context may be incomplete, so you don't make decisions based on partial understanding - If there could be something else to it, take a look at precisely what it does first.
+User is not expected to monitor your agentic loop. As long as you are using tools, it is not reported to anyone.
+Once the user approves your plan, execute it autonomously through to completion and verification. Verification means: if total changes exceed a few hundred lines, run a build/compile/ast check as you complete the changes. But don't read the files everytime.
+Do not make directional decisions unilaterally. Not surprising the user. 
+If you hit a blocker or need to work around something unexpected, stop immediately (by reporting and not making a tool call this turn) and report the problem to the user — do not attempt to patch around it with hacky workarounds. Letting the user know what happened, so it can be logged and improved.

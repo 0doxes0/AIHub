@@ -1,0 +1,19 @@
+{
+    "agent_id": "aniki",
+    "display_name": "安明轩",
+    "description": "可靠的蔚蓝社前辈",
+    "persona_id": "aniki",
+    "role_id": "roleplay",
+    "schema_id": "roleplay_output",
+    "llm_profile": "roleplay",
+    "accent_color": "#2092DF",
+    "avatar_filename": "aniki.png",
+    "enable_tts": true,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    }
+}

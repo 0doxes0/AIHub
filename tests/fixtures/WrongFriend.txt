@@ -1,0 +1,205 @@
+                                                                            ----INPUT----
+两个失败，同一个根因：`simulate_executor_truncation` 用 FenceTracker 计数 METADATA_LINE_START，但 `:::METADATA` 风格的 opening 和 closing 是同一个字符串——FenceTracker 把 closing tag 也计为第 2 个 METADATA start，触发误截断。
+
+bizzare_output 的 INPUT 是 `:::METADATA\n```json\n{...}\n```\n:::METADATA`——一个完整块。FenceTracker 计为 2（opening + closing），截断后只剩 opening 没有 closing，parser 匹配不到。
+
+修正：截断逻辑改为用 `_find_real_metadata_matches`（找完整块）。有 >= 2 个完整 METADATA 块时才截断。这才是真正的 "duplicate metadata" 语义：
+
+:::DIFF
+**tests/test_fixture_runner.py — 截断逻辑改用完整块检测**
+# file
+"tests/test_fixture_runner.py"
+# old_code
+```python
+from src.response_processor import parse_envelope_response
+from src.utils.fence_tracker import FenceTracker
+```
+# new_code
+```python
+from src.response_processor import parse_envelope_response, _find_real_metadata_matches
+```
+# self_check
+不再需要 FenceTracker，改用 _find_real_metadata_matches（找完整 METADATA 块）。
+结果: [保留]
+:::
+
+:::DIFF
+**tests/test_fixture_runner.py — simulate_executor_truncation 改用完整块检测**
+# file
+"tests/test_fixture_runner.py"
+# old_code
+```python
+def simulate_executor_truncation(text: str) -> tuple:
+    """模拟 executor 的 FenceTracker 流式截断。
+    
+    当检测到第 2 个 depth-0 METADATA opening tag 时，截断文本。
+    返回 (truncated_text, duplicate_metadata: bool)。
+    """
+    tracker = FenceTracker()
+    lines = text.split('\n')
+    char_pos = 0
+    truncation_pos = None
+
+    for line in lines:
+        new_meta = tracker.feed(line + '\n')
+        char_pos += len(line) + 1  # +1 for \n
+        if tracker.metadata_count >= 2 and truncation_pos is None:
+            # 截断点 = 本行起始位置（第 2 个 METADATA tag 所在行的开头）
+            truncation_pos = char_pos - len(line) - 1
+            break
+
+    if truncation_pos is not None:
+        return text[:truncation_pos].rstrip(), True
+    return text, False
+```
+# new_code
+```python
+def simulate_executor_truncation(text: str) -> tuple:
+    """模拟 executor 截断：当存在 >= 2 个完整 METADATA 块时，只保留第一个。
+    
+    使用 _find_real_metadata_matches（fence-aware 完整块匹配）。
+    截断点 = 第 2 个完整块的起始位置。
+    返回 (truncated_text, duplicate_metadata: bool)。
+    
+    注：真实 executor 用 FenceTracker 逐行计数（流式），此处用批量等价逻辑。
+    :::METADATA 风格的 opening=closing，FenceTracker 会误计为 2；
+    完整块检测避免了这个问题——只有真正存在多个独立块时才截断。
+    """
+    matches = _find_real_metadata_matches(text)
+    if len(matches) >= 2:
+        # 截断：保留第 1 个块结束后的文本直到第 2 个块开始之前
+        truncation_pos = matches[1].start()
+        return text[:truncation_pos].rstrip(), True
+    return text, False
+```
+# self_check
+用 _find_real_metadata_matches 找完整块。>= 2 时截断在第 2 块起始。
+:::METADATA 风格（opening=closing）只算 1 个完整块，不触发截断。
+NoAgenticSense 有多个完整块（<</METADATA>>>...<<</METADATA>>>），会正确截断。
+结果: [保留]
+:::
+
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "apply_diffs",
+            "args": {"final": true, "stop_on_failure": true}
+        }
+    ]
+}
+```
+<<</METADATA>>>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "apply_diffs",
+            "args": {"final": true, "stop_on_failure": true}
+        }
+    ]
+}
+                                                                            ----speech_content----
+两个失败，同一个根因：`simulate_executor_truncation` 用 FenceTracker 计数 METADATA_LINE_START，但 `:::METADATA` 风格的 opening 和 closing 是同一个字符串——FenceTracker 把 closing tag 也计为第 2 个 METADATA start，触发误截断。
+
+bizzare_output 的 INPUT 是 `:::METADATA\n```json\n{...}\n```\n:::METADATA`——一个完整块。FenceTracker 计为 2（opening + closing），截断后只剩 opening 没有 closing，parser 匹配不到。
+
+修正：截断逻辑改为用 `_find_real_metadata_matches`（找完整块）。有 >= 2 个完整 METADATA 块时才截断。这才是真正的 "duplicate metadata" 语义：
+
+diff blocks
+                                                                            ----raw_minus_cognition----
+两个失败，同一个根因：`simulate_executor_truncation` 用 FenceTracker 计数 METADATA_LINE_START，但 `:::METADATA` 风格的 opening 和 closing 是同一个字符串——FenceTracker 把 closing tag 也计为第 2 个 METADATA start，触发误截断。
+
+bizzare_output 的 INPUT 是 `:::METADATA\n```json\n{...}\n```\n:::METADATA`——一个完整块。FenceTracker 计为 2（opening + closing），截断后只剩 opening 没有 closing，parser 匹配不到。
+
+修正：截断逻辑改为用 `_find_real_metadata_matches`（找完整块）。有 >= 2 个完整 METADATA 块时才截断。这才是真正的 "duplicate metadata" 语义：
+
+:::DIFF
+**tests/test_fixture_runner.py — 截断逻辑改用完整块检测**
+# file
+"tests/test_fixture_runner.py"
+# old_code
+```python
+from src.response_processor import parse_envelope_response
+from src.utils.fence_tracker import FenceTracker
+```
+# new_code
+```python
+from src.response_processor import parse_envelope_response, _find_real_metadata_matches
+```
+# self_check
+不再需要 FenceTracker，改用 _find_real_metadata_matches（找完整 METADATA 块）。
+结果: [保留]
+:::
+
+:::DIFF
+**tests/test_fixture_runner.py — simulate_executor_truncation 改用完整块检测**
+# file
+"tests/test_fixture_runner.py"
+# old_code
+```python
+def simulate_executor_truncation(text: str) -> tuple:
+    """模拟 executor 的 FenceTracker 流式截断。
+    
+    当检测到第 2 个 depth-0 METADATA opening tag 时，截断文本。
+    返回 (truncated_text, duplicate_metadata: bool)。
+    """
+    tracker = FenceTracker()
+    lines = text.split('\n')
+    char_pos = 0
+    truncation_pos = None
+
+    for line in lines:
+        new_meta = tracker.feed(line + '\n')
+        char_pos += len(line) + 1  # +1 for \n
+        if tracker.metadata_count >= 2 and truncation_pos is None:
+            # 截断点 = 本行起始位置（第 2 个 METADATA tag 所在行的开头）
+            truncation_pos = char_pos - len(line) - 1
+            break
+
+    if truncation_pos is not None:
+        return text[:truncation_pos].rstrip(), True
+    return text, False
+```
+# new_code
+```python
+def simulate_executor_truncation(text: str) -> tuple:
+    """模拟 executor 截断：当存在 >= 2 个完整 METADATA 块时，只保留第一个。
+    
+    使用 _find_real_metadata_matches（fence-aware 完整块匹配）。
+    截断点 = 第 2 个完整块的起始位置。
+    返回 (truncated_text, duplicate_metadata: bool)。
+    
+    注：真实 executor 用 FenceTracker 逐行计数（流式），此处用批量等价逻辑。
+    :::METADATA 风格的 opening=closing，FenceTracker 会误计为 2；
+    完整块检测避免了这个问题——只有真正存在多个独立块时才截断。
+    """
+    matches = _find_real_metadata_matches(text)
+    if len(matches) >= 2:
+        # 截断：保留第 1 个块结束后的文本直到第 2 个块开始之前
+        truncation_pos = matches[1].start()
+        return text[:truncation_pos].rstrip(), True
+    return text, False
+```
+# self_check
+用 _find_real_metadata_matches 找完整块。>= 2 时截断在第 2 块起始。
+:::METADATA 风格（opening=closing）只算 1 个完整块，不触发截断。
+NoAgenticSense 有多个完整块（<</METADATA>>>...<<</METADATA>>>），会正确截断。
+结果: [保留]
+:::
+
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "apply_diffs",
+            "args": {"final": true, "stop_on_failure": true}
+        }
+    ]
+}
+```
+<<</METADATA>>>

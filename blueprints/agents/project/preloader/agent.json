@@ -1,0 +1,22 @@
+{
+    "agent_id": "preloader",
+    "display_name": "Preloader",
+    "description": "Context preloader. Reads and verifies all task-relevant code before the main model takes over.",
+    "persona_id": "preloader",
+    "role_id": "preloader",
+    "schema_id": "preloader_plain",
+    "tools": ["read_file", "grep", "glob", "bash", "webfetch"],
+    "llm_profile": "flash",
+    "accent_color": "#6B8F71FF",
+    "avatar_filename": "",
+    "enable_tts": false,
+    "envelope": false,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    },
+    "model_specific_prompt": {}
+}

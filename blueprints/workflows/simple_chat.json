@@ -1,11 +1,12 @@
 {
     "workflow_id": "simple_chat",
     "color": "#F68EFFFF",
-    "display_name": "Daily Chat",
-    "description": "Basic multi-character conversation",
+    "display_name": "日常闲聊",
+    "description": "基础多角色对话",
     "context_prompt_id": "simple_chat",
     "director_prompt_id": "simple_chat",
     "settings_template": {
+        "max_tool_rounds": 0,
         "inject_timestamp": false, 
         "memory": {
             "max_context": 60,

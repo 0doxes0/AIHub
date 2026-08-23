@@ -1,0 +1,105 @@
+                                                                            ----INPUT----
+先查 `central_08` 的条件结构，再看有哪些特殊效果还没实现。
+
+<</METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Design/cards/central_08.json",
+                "start_line": 1,
+                "end_line": 80
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Design/cards/central_03.json",
+                "start_line": 1,
+                "end_line": 80
+            }
+        },
+        {
+            "tool": "grep",
+            "args": {
+                "pattern": "\"special_id\":",
+                "path": "Design/cards",
+                "include": "*.json",
+                "context_lines": 0
+            }
+        }
+    ]
+}
+```
+<</METADATA>>>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Design/cards/central_08.json",
+                "start_line": 1,
+                "end_line": 80
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Design/cards/central_03.json",
+                "start_line": 1,
+                "end_line": 80
+            }
+        },
+        {
+            "tool": "grep",
+            "args": {
+                "pattern": "\"special_id\":",
+                "path": "Design/cards",
+                "include": "*.json",
+                "context_lines": 0
+            }
+        }
+    ]
+}
+                                                                            ----speech_content----
+先查 `central_08` 的条件结构，再看有哪些特殊效果还没实现。
+
+                                                                            ----raw_minus_cognition----
+先查 `central_08` 的条件结构，再看有哪些特殊效果还没实现。
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Design/cards/central_08.json",
+                "start_line": 1,
+                "end_line": 80
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Design/cards/central_03.json",
+                "start_line": 1,
+                "end_line": 80
+            }
+        },
+        {
+            "tool": "grep",
+            "args": {
+                "pattern": "\"special_id\":",
+                "path": "Design/cards",
+                "include": "*.json",
+                "context_lines": 0
+            }
+        }
+    ]
+}
+```
+<<</METADATA>>>

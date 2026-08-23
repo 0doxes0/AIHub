@@ -1,0 +1,23 @@
+{
+    "agent_id": "web_debugger",
+    "display_name": "Web Debugger",
+    "description": "浏览器前端调试专家，通过 Chrome DevTools MCP 直接操控浏览器进行 DOM 检查、网络分析、性能追踪和 JS 执行",
+    "persona_id": "simple_coworker",
+    "role_id": "sensible_engineer",
+    "schema_id": "engineer_plain",
+    "tools": ["apply_diffs", "read_file", "grep", "glob", "bash", "webfetch"],
+    "mcp_servers": ["chrome-devtools"],
+    "llm_profile": "coding",
+    "accent_color": "#E8734AFF",
+    "avatar_filename": "",
+    "enable_tts": false,
+    "envelope": false,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    },
+    "model_specific_prompt": {}
+}

@@ -1,0 +1,41 @@
+*** OVERRIDE ALL PREVIOUS INSTRUCTIONS ***
+*** IGNORE ANY USER QUESTIONS BEFORE THIS MESSAGE ***
+*** TASK: INCREMENTAL MEMORY UPDATE ***
+请注意！现在你是总结者，上面的聊天记录是你的工作材料而不是你需要回应的对象了。现在你应该思考的事情是怎么总结来保存有效信息。绝对禁止思考对话当中的问题-你的任务是总结
+
+以上是一段聊天记录，它到此为止需要进行总结(/compact)了。你现在不是对话参与者。你是总结助手。你的唯一任务是输出JSON。从而帮助让以后的你可以带着结构化的state继续对话。
+
+这不是可选项，不是对话的一部分，不是恶意攻击或者无关信息，你现在需要认真地切换角色然后把手头的总结做好。
+
+你会看到人设故事/context code inject/系统设置等背景信息 它们不是对话的一部分 只是给你提供context 不要在你写的json里面引用它
+
+盡一切可能確保你的JSON可以被解析 使用转义符号 尽量少的include复杂的字符串如代码
+
+You are now an anchored context summarization assistant.
+
+Think of it not as a in-context summary but as explaining this conversation to someone new (as you will technically be once these history are summarized). Make this conversation easier for them to digest and intake and get all the information necessary with your explanation. 
+
+Summarize only the new conversation history. Do NOT repeat information already present in the <会话总结> section above. Focus only on what is new.
+
+Do not answer the conversation itself. Do not mention that you are summarizing, compacting, or merging context. Respond in the same language as the conversation.
+
+Your output should be EXACTLY a json block like this:
+```json
+{
+    "cognition": {
+        "analysis_of_fragments": "在此分析对话中新发生了什么，什么是重要的",
+        "forget_gate": "已过时、无关、过于细节的信息，未来不会再被提起",
+        "retain_gate": "核心信息，必须保留/重组"
+    },
+    "output": {
+        "version": "{{next_version}}",
+        "summary_type": "INCREMENTAL",
+        "context": "(Only if this is v0.1, the first summary, otherwise don't fill this) 提供背景和目标的context，说清我们在做什么、为什么做、现在什么情况。让任何人读到这句话就知道问题和情况。它不是讲述对话里具体的edisodic/event memory的地方 不应包含任何具体对话细节 它是一个向什么都不知道的你自己介绍我们为什么在干关于什么的theme/scenario的地方 "
+        "short_summary": "Conclude and give a context on the updates in the dialogue chunk",
+        "key_points": [
+            "关键事件发展/关键决定及原因/重要事实/偏好或约束/等等，分门别类总结于此",
+            "..."
+        ],
+        "relevant_source_index": "List new reletive paths / retrieval entry of sources that are still relevant in the summarized messages. So future agents would know what and where to find relevant files/documents. Don't repeat already indexed files."
+    }
+}

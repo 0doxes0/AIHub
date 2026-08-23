@@ -1,0 +1,95 @@
+                                                                            ----INPUT----
+好的，我来读代码和文档，理清当前图谱和外部系统之间的数据流，以及MCP相关的上下文。
+
+先找到正确的入口文档，然后看图谱的服务器端代码和外部交互方式。
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "**/.ai_hub/summary.md",
+                "max_results": 10
+            }
+        },
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "knowledge-graph/server*.{js,ts}",
+                "max_results": 10
+            }
+        },
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "knowledge-graph/src/**/*.{js,jsx}",
+                "max_results": 200
+            }
+        }
+    ]
+}
+```
+<<</METADATA>>>>>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "**/.ai_hub/summary.md",
+                "max_results": 10
+            }
+        },
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "knowledge-graph/server*.{js,ts}",
+                "max_results": 10
+            }
+        },
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "knowledge-graph/src/**/*.{js,jsx}",
+                "max_results": 200
+            }
+        }
+    ]
+}
+                                                                            ----speech_content----
+                                                                            ----raw_minus_cognition----
+好的，我来读代码和文档，理清当前图谱和外部系统之间的数据流，以及MCP相关的上下文。
+
+先找到正确的入口文档，然后看图谱的服务器端代码和外部交互方式。
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "**/.ai_hub/summary.md",
+                "max_results": 10
+            }
+        },
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "knowledge-graph/server*.{js,ts}",
+                "max_results": 10
+            }
+        },
+        {
+            "tool": "glob",
+            "args": {
+                "pattern": "knowledge-graph/src/**/*.{js,jsx}",
+                "max_results": 200
+            }
+        }
+    ]
+}
+```
+<<</METADATA>>>

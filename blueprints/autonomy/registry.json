@@ -1,0 +1,35 @@
+{
+    "_comment": "Autonomy level registry. Prompt text lives in prompts/autonomy/tier_<n>.txt",
+    "levels": [
+        {
+            "tier": 0,
+            "label": "Manual",
+            "range": [0, 10],
+            "prompt_file": "tier_0.txt"
+        },
+        {
+            "tier": 1,
+            "label": "Assisted",
+            "range": [11, 35],
+            "prompt_file": "tier_1.txt"
+        },
+        {
+            "tier": 2,
+            "label": "Autonomous",
+            "range": [36, 65],
+            "prompt_file": "tier_2.txt"
+        },
+        {
+            "tier": 3,
+            "label": "Directed",
+            "range": [66, 90],
+            "prompt_file": "tier_3.txt"
+        },
+        {
+            "tier": 4,
+            "label": "Full Auto",
+            "range": [91, 100],
+            "prompt_file": "tier_4.txt"
+        }
+    ]
+}

@@ -1,0 +1,471 @@
+                                                                            ----INPUT----
+看到了。需要改 4 个地方。一次性全写完然后 apply：
+
+:::DIFF
+**src/utils/envelope_patterns.py — BRACKET_OPEN/CLOSE 加入 ::: 风格 + METADATA_BLOCK 关闭标签 BRACKET_CLOSE 改为可选**
+# file
+"src/utils/envelope_patterns.py"
+# old_code
+```python
+# ── 括号原语 ──
+# 支持的信封括号风格：[[...]] / [[[...]]] / <...> / <<...>> / <<<...>>>
+BRACKET_OPEN = r'(?:\[{2,3}|<{1,3})'
+BRACKET_CLOSE = r'(?:\]{2,3}|>{1,3})'
+```
+# new_code
+```python
+# ── 括号原语 ──
+# 支持的信封括号风格：[[...]] / [[[...]]] / <...> / <<...>> / <<<...>>> / :::...:::
+BRACKET_OPEN = r'(?:\[{2,3}|<{1,3}|:{3})'
+BRACKET_CLOSE = r'(?:\]{2,3}|>{1,3}|:{3})'
+```
+# self_check
+加入 `|:{3}`。影响所有使用 BRACKET_OPEN/CLOSE 的下游 pattern。
+结果: [保留]
+:::
+
+:::DIFF
+**src/utils/envelope_patterns.py — METADATA_BLOCK 关闭标签的 BRACKET_CLOSE 改为可选（兼容 :::METADATA 无尾括号）**
+# file
+"src/utils/envelope_patterns.py"
+# old_code
+```python
+METADATA_BLOCK = (
+    rf'^\s*{METADATA_OPEN_TAG}{BRACKET_CLOSE}?\s*$'
+    rf'(.*?)'
+    rf'^\s*{BRACKET_OPEN}[/\\]?METADATA{BRACKET_CLOSE}'
+)
+```
+# new_code
+```python
+METADATA_BLOCK = (
+    rf'^\s*{METADATA_OPEN_TAG}{BRACKET_CLOSE}?\s*$'
+    rf'(.*?)'
+    rf'^\s*{BRACKET_OPEN}[/\\]?METADATA{BRACKET_CLOSE}?\s*$'
+)
+```
+# self_check
+关闭标签末尾加 `?` 和 `\s*$`。使得 `:::METADATA`（无尾 :::）也能匹配为关闭标签。对 <<<METADATA>>> 无影响（>>> 仍然匹配）。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — 信封检测入口加入 :::METADATA/:::COGNITION/:::SPEECH**
+# file
+"src/response_processor.py"
+# old_code
+```python
+    # --- Envelope Protocol 检测 ---
+    if ("[[[" in raw_response and "]]]" in raw_response) or \
+       ("<<<" in raw_response and ">>>" in raw_response) or \
+       ("<METADATA" in raw_response or "<COGNITION" in raw_response or "<SPEECH" in raw_response):
+```
+# new_code
+```python
+    # --- Envelope Protocol 检测 ---
+    if ("[[[" in raw_response and "]]]" in raw_response) or \
+       ("<<<" in raw_response and ">>>" in raw_response) or \
+       ("<METADATA" in raw_response or "<COGNITION" in raw_response or "<SPEECH" in raw_response) or \
+       (":::METADATA" in raw_response or ":::COGNITION" in raw_response or ":::SPEECH" in raw_response):
+```
+# self_check
+新增一行 ::: 风格检测。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — COGNITION regex 加入 ::: 括号风格**
+# file
+"src/response_processor.py"
+# old_code
+```python
+        cog_pattern = r'^\s*(?:\[{2,3}|<{1,3})COGNITION(?:\]{2,3}|>{1,3})(.*?)^\s*(?:\[{2,3}|<{1,3})[/\\]COGNITION(?:\]{2,3}|>{1,3})'
+```
+# new_code
+```python
+        cog_pattern = r'^\s*(?:\[{2,3}|<{1,3}|:{3})COGNITION(?:\]{2,3}|>{1,3}|:{3})?(.*?)^\s*(?:\[{2,3}|<{1,3}|:{3})[/\\]?COGNITION(?:\]{2,3}|>{1,3}|:{3})?'
+```
+# self_check
+三处 bracket group 加入 `|:{3}`。开启标签的 BRACKET_CLOSE 和关闭标签的 BRACKET_CLOSE 都改为可选（`?`），兼容 `:::COGNITION` 无尾括号。关闭标签的 `[/\\]` 改为 `[/\\]?` 可选（:::COGNITION 无斜杠也能匹配）。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — SPEECH start pattern 加入 ::: 括号风格**
+# file
+"src/response_processor.py"
+# old_code
+```python
+        speech_start_pattern = r'\s*(?:<{1,3}|\[{2,3})\s*/?\s*SPEECH\s*(?:>{1,3}|\]{2,3})'
+```
+# new_code
+```python
+        speech_start_pattern = r'\s*(?:<{1,3}|\[{2,3}|:{3})\s*/?\s*SPEECH\s*(?:>{1,3}|\]{2,3}|:{3})?'
+```
+# self_check
+加入 `|:{3}`，尾部 BRACKET_CLOSE 改为可选。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — SPEECH tail pattern 加入 ::: 风格**
+# file
+"src/response_processor.py"
+# old_code
+```python
+            tail_match = re.search(
+                r'\s*(?:<|\[)[<\[/\s\\]*SPE{1,2}(?:PE)?CH[/\s\\]*[>\]]+\s*$',
+                tail_search_region
+            )
+```
+# new_code
+```python
+            tail_match = re.search(
+                r'\s*(?:<|\[|:)[<\[/:\s\\]*SPE{1,2}(?:PE)?CH[/:\s\\]*[>\]:]+\s*$',
+                tail_search_region
+            )
+```
+# self_check
+字符类中加入 `:`。使得 `:::SPEECH:::` 或 `:::/SPEECH:::` 能匹配为关闭标签。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — SPEECH tail 第二次搜索也加入 :::**
+# file
+"src/response_processor.py"
+# old_code
+```python
+                tail_match = re.search(
+                    r'\s*(?:<|\[)[<\[/\s\\]*SPE{1,2}(?:PE)?CH[/\s\\]*[>\]]+\s*$',
+                    post_speech[offset:]
+                )
+```
+# new_code
+```python
+                tail_match = re.search(
+                    r'\s*(?:<|\[|:)[<\[/:\s\\]*SPE{1,2}(?:PE)?CH[/:\s\\]*[>\]:]+\s*$',
+                    post_speech[offset:]
+                )
+```
+# self_check
+与上一个 DIFF 相同的改动，应用到第二次 tail 搜索。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — legacy JSON 守卫（ID:542 的修复）**
+# file
+"src/response_processor.py"
+# old_code
+```python
+    # --- Legacy JSON parsing (Director, Summary 等后台任务) ---
+    try:
+        json_block_match = re.search(r'```json\n(.*?)\n```', raw_response, re.DOTALL)
+        json_to_parse = json_block_match.group(1).strip() if json_block_match else raw_response
+        full_json = json.loads(json_to_parse)
+
+        parsed_data["parsing_method"] = "legacy_json"
+```
+# new_code
+```python
+    # --- Legacy JSON parsing (Director, Summary 等后台任务) ---
+    try:
+        json_block_match = re.search(r'```json\n(.*?)\n```', raw_response, re.DOTALL)
+        json_to_parse = json_block_match.group(1).strip() if json_block_match else raw_response
+        full_json = json.loads(json_to_parse)
+
+        # 守卫：legacy_json 仅适用于 Director/Summary 格式（必须有 output 或 cognition 键）
+        if "output" not in full_json and "cognition" not in full_json:
+            raise json.JSONDecodeError("Not a Director/Summary format", json_to_parse, 0)
+
+        parsed_data["parsing_method"] = "legacy_json"
+```
+# self_check
+安全网：即使 ::: 检测没命中，非 Director 格式的 JSON 也不会被 legacy 路径吞掉。
+结果: [保留]
+:::
+
+现在更新 bizzare_output fixture 的期望值——:::METADATA 现在会被解析为 metadata：
+
+:::FILE
+**bizzare_output fixture — 更新期望值（:::METADATA 现在是合法信封）**
+# path
+"tests/fixtures/bizzare_output.txt"
+# code
+```
+----INPUT----
+:::METADATA
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1 | head -80"}}]}
+```
+:::METADATA
+----metadata_json----
+{"tool_calls": [{"tool": "bash", "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1 | head -80"}}]}
+----speech_content----
+----raw_minus_cognition----
+:::METADATA
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1 | head -80"}}]}
+```
+:::METADATA
+```
+:::
+
+debug_428 的 expected 也需要更新（fence 替换后的格式）。让我读一下它当前的期望值然后改：
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "apply_diffs",
+            "args": {"final": false, "stop_on_failure": true}
+        }
+    ]
+}
+```
+<<</METADATA>>>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "apply_diffs",
+            "args": {"final": false, "stop_on_failure": true}
+        }
+    ]
+}
+                                                                            ----speech_content----
+看到了。需要改 4 个地方。一次性全写完然后 apply：
+diff blocks
+现在更新 bizzare_output fixture 的期望值——:::METADATA 现在会被解析为 metadata：
+file block
+debug_428 的 expected 也需要更新（fence 替换后的格式）。让我读一下它当前的期望值然后改：
+                                                                            ----raw_minus_cognition----
+看到了。需要改 4 个地方。一次性全写完然后 apply：
+
+:::DIFF
+**src/utils/envelope_patterns.py — BRACKET_OPEN/CLOSE 加入 ::: 风格 + METADATA_BLOCK 关闭标签 BRACKET_CLOSE 改为可选**
+# file
+"src/utils/envelope_patterns.py"
+# old_code
+```python
+# ── 括号原语 ──
+# 支持的信封括号风格：[[...]] / [[[...]]] / <...> / <<...>> / <<<...>>>
+BRACKET_OPEN = r'(?:\[{2,3}|<{1,3})'
+BRACKET_CLOSE = r'(?:\]{2,3}|>{1,3})'
+```
+# new_code
+```python
+# ── 括号原语 ──
+# 支持的信封括号风格：[[...]] / [[[...]]] / <...> / <<...>> / <<<...>>> / :::...:::
+BRACKET_OPEN = r'(?:\[{2,3}|<{1,3}|:{3})'
+BRACKET_CLOSE = r'(?:\]{2,3}|>{1,3}|:{3})'
+```
+# self_check
+加入 `|:{3}`。影响所有使用 BRACKET_OPEN/CLOSE 的下游 pattern。
+结果: [保留]
+:::
+
+:::DIFF
+**src/utils/envelope_patterns.py — METADATA_BLOCK 关闭标签的 BRACKET_CLOSE 改为可选（兼容 :::METADATA 无尾括号）**
+# file
+"src/utils/envelope_patterns.py"
+# old_code
+```python
+METADATA_BLOCK = (
+    rf'^\s*{METADATA_OPEN_TAG}{BRACKET_CLOSE}?\s*$'
+    rf'(.*?)'
+    rf'^\s*{BRACKET_OPEN}[/\\]?METADATA{BRACKET_CLOSE}'
+)
+```
+# new_code
+```python
+METADATA_BLOCK = (
+    rf'^\s*{METADATA_OPEN_TAG}{BRACKET_CLOSE}?\s*$'
+    rf'(.*?)'
+    rf'^\s*{BRACKET_OPEN}[/\\]?METADATA{BRACKET_CLOSE}?\s*$'
+)
+```
+# self_check
+关闭标签末尾加 `?` 和 `\s*$`。使得 `:::METADATA`（无尾 :::）也能匹配为关闭标签。对 <<<METADATA>>> 无影响（>>> 仍然匹配）。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — 信封检测入口加入 :::METADATA/:::COGNITION/:::SPEECH**
+# file
+"src/response_processor.py"
+# old_code
+```python
+    # --- Envelope Protocol 检测 ---
+    if ("[[[" in raw_response and "]]]" in raw_response) or \
+       ("<<<" in raw_response and ">>>" in raw_response) or \
+       ("<METADATA" in raw_response or "<COGNITION" in raw_response or "<SPEECH" in raw_response):
+```
+# new_code
+```python
+    # --- Envelope Protocol 检测 ---
+    if ("[[[" in raw_response and "]]]" in raw_response) or \
+       ("<<<" in raw_response and ">>>" in raw_response) or \
+       ("<METADATA" in raw_response or "<COGNITION" in raw_response or "<SPEECH" in raw_response) or \
+       (":::METADATA" in raw_response or ":::COGNITION" in raw_response or ":::SPEECH" in raw_response):
+```
+# self_check
+新增一行 ::: 风格检测。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — COGNITION regex 加入 ::: 括号风格**
+# file
+"src/response_processor.py"
+# old_code
+```python
+        cog_pattern = r'^\s*(?:\[{2,3}|<{1,3})COGNITION(?:\]{2,3}|>{1,3})(.*?)^\s*(?:\[{2,3}|<{1,3})[/\\]COGNITION(?:\]{2,3}|>{1,3})'
+```
+# new_code
+```python
+        cog_pattern = r'^\s*(?:\[{2,3}|<{1,3}|:{3})COGNITION(?:\]{2,3}|>{1,3}|:{3})?(.*?)^\s*(?:\[{2,3}|<{1,3}|:{3})[/\\]?COGNITION(?:\]{2,3}|>{1,3}|:{3})?'
+```
+# self_check
+三处 bracket group 加入 `|:{3}`。开启标签的 BRACKET_CLOSE 和关闭标签的 BRACKET_CLOSE 都改为可选（`?`），兼容 `:::COGNITION` 无尾括号。关闭标签的 `[/\\]` 改为 `[/\\]?` 可选（:::COGNITION 无斜杠也能匹配）。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — SPEECH start pattern 加入 ::: 括号风格**
+# file
+"src/response_processor.py"
+# old_code
+```python
+        speech_start_pattern = r'\s*(?:<{1,3}|\[{2,3})\s*/?\s*SPEECH\s*(?:>{1,3}|\]{2,3})'
+```
+# new_code
+```python
+        speech_start_pattern = r'\s*(?:<{1,3}|\[{2,3}|:{3})\s*/?\s*SPEECH\s*(?:>{1,3}|\]{2,3}|:{3})?'
+```
+# self_check
+加入 `|:{3}`，尾部 BRACKET_CLOSE 改为可选。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — SPEECH tail pattern 加入 ::: 风格**
+# file
+"src/response_processor.py"
+# old_code
+```python
+            tail_match = re.search(
+                r'\s*(?:<|\[)[<\[/\s\\]*SPE{1,2}(?:PE)?CH[/\s\\]*[>\]]+\s*$',
+                tail_search_region
+            )
+```
+# new_code
+```python
+            tail_match = re.search(
+                r'\s*(?:<|\[|:)[<\[/:\s\\]*SPE{1,2}(?:PE)?CH[/:\s\\]*[>\]:]+\s*$',
+                tail_search_region
+            )
+```
+# self_check
+字符类中加入 `:`。使得 `:::SPEECH:::` 或 `:::/SPEECH:::` 能匹配为关闭标签。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — SPEECH tail 第二次搜索也加入 :::**
+# file
+"src/response_processor.py"
+# old_code
+```python
+                tail_match = re.search(
+                    r'\s*(?:<|\[)[<\[/\s\\]*SPE{1,2}(?:PE)?CH[/\s\\]*[>\]]+\s*$',
+                    post_speech[offset:]
+                )
+```
+# new_code
+```python
+                tail_match = re.search(
+                    r'\s*(?:<|\[|:)[<\[/:\s\\]*SPE{1,2}(?:PE)?CH[/:\s\\]*[>\]:]+\s*$',
+                    post_speech[offset:]
+                )
+```
+# self_check
+与上一个 DIFF 相同的改动，应用到第二次 tail 搜索。
+结果: [保留]
+:::
+
+:::DIFF
+**src/response_processor.py — legacy JSON 守卫（ID:542 的修复）**
+# file
+"src/response_processor.py"
+# old_code
+```python
+    # --- Legacy JSON parsing (Director, Summary 等后台任务) ---
+    try:
+        json_block_match = re.search(r'```json\n(.*?)\n```', raw_response, re.DOTALL)
+        json_to_parse = json_block_match.group(1).strip() if json_block_match else raw_response
+        full_json = json.loads(json_to_parse)
+
+        parsed_data["parsing_method"] = "legacy_json"
+```
+# new_code
+```python
+    # --- Legacy JSON parsing (Director, Summary 等后台任务) ---
+    try:
+        json_block_match = re.search(r'```json\n(.*?)\n```', raw_response, re.DOTALL)
+        json_to_parse = json_block_match.group(1).strip() if json_block_match else raw_response
+        full_json = json.loads(json_to_parse)
+
+        # 守卫：legacy_json 仅适用于 Director/Summary 格式（必须有 output 或 cognition 键）
+        if "output" not in full_json and "cognition" not in full_json:
+            raise json.JSONDecodeError("Not a Director/Summary format", json_to_parse, 0)
+
+        parsed_data["parsing_method"] = "legacy_json"
+```
+# self_check
+安全网：即使 ::: 检测没命中，非 Director 格式的 JSON 也不会被 legacy 路径吞掉。
+结果: [保留]
+:::
+
+现在更新 bizzare_output fixture 的期望值——:::METADATA 现在会被解析为 metadata：
+
+:::FILE
+**bizzare_output fixture — 更新期望值（:::METADATA 现在是合法信封）**
+# path
+"tests/fixtures/bizzare_output.txt"
+# code
+```
+----INPUT----
+:::METADATA
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1 | head -80"}}]}
+```
+:::METADATA
+----metadata_json----
+{"tool_calls": [{"tool": "bash", "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1 | head -80"}}]}
+----speech_content----
+----raw_minus_cognition----
+:::METADATA
+```json
+{"tool_calls": [{"tool": "bash", "args": {"command": "cd /c/NeuroAI/KokoroEngine/KokoroAIHub && python -m pytest tests/test_fixture_runner.py -v --tb=short 2>&1 | head -80"}}]}
+```
+:::METADATA
+```
+:::
+
+debug_428 的 expected 也需要更新（fence 替换后的格式）。让我读一下它当前的期望值然后改：
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "apply_diffs",
+            "args": {"final": false, "stop_on_failure": true}
+        }
+    ]
+}
+```
+<<</METADATA>>>

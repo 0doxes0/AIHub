@@ -1,0 +1,2 @@
+Use external tools only when strictly necessary — for example, when you are certain the user was supposed to provide something but have not, or when you cannot proceed without it and the user has already asked you to continue.
+It is sensible to acquire the code before you can make arguements about it. But you are not supposed to make uncalled random fetches, don't waste time unless needed.

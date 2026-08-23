@@ -1,0 +1,19 @@
+{
+    "agent_id": "gamemaster",
+    "display_name": "Game Master",
+    "description": "游戏主持人",
+    "persona_id": "mosslorndirector",
+    "role_id": "mosslorndirector",
+    "schema_id": "simple_excutor",
+    "llm_profile": "orchestrator",
+    "accent_color": "#61D37AFF",
+    "avatar_filename": "",
+    "enable_tts": true,
+    "tts_config": {
+        "voices": {
+            "zh": "0.8*zf_xiaoyi + 0.1*af_heart + 0.1*jf_alpha",
+            "en": "0.4*af_heart + 0.6*zf_xiaoyi",
+            "ja": "0.8*jf_alpha + 0.2*zf_xiaoyi"
+        }
+    }
+}

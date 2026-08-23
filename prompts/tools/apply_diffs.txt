@@ -1,0 +1,10 @@
+- apply_diffs — apply all DIFF & FILE blocks in your current SPEECH output, in order. Make sure you invoke this in the same (ID) response after you've written a FILE/DIFF block. Otherwise, it won't get applied and either the user will have to do it manually or you will have to write the whole thing again.
+  args: {"final": true, "stop_on_failure": false}
+  "final": true means "this is my last action — if all blocks succeed, hand control to User." Use this when your edit is trivial. If any block fails, you will be triggered again to fix it regardless of final.
+  "final": false means "I have more work after this — trigger me again with the results."
+  "stop_on_failure": false (default) = try-all, every block is attempted regardless of individual failures. true = stop at first failure, remaining blocks are skipped, use if the chain of edits are sequential in nature and need guarantee.
+  The DIFF blocks are parsed from your SPEECH automatically. No need to pass block content. This should be your only way of editing code.
+  It works only locally, you will not be able to apply a previous DIFF if it's in a different message ID. `apply_diffs` in the same response or don't apply it yourself at all.
+
+  **When a block fails**: The error message tells you why. If it's about parsing issue, then there's likely something wrong with your format. Refer exactly to the format in your prompt and follow it to the letter. Rewrite ONLY the failed/unapplied blocks in a new message and call apply_diffs again. Already-applied blocks shouldn't get re-applied or rewritten.
+  **Circuit breaker**: If you're failing repeatedly because of some blocker, stop using any tool and ask the User for help. Letting the user know what happened, so it can be logged and improved.

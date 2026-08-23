@@ -1,0 +1,62 @@
+                                                                            ----INPUT----
+看到了。special_02 的 `draw_card` 抽出了 ukraine_02，但它只是被 Log 了一句就丢弃了——没有被翻面、没有被 resolve。这跟卡面原文「to represent a random encounter on your journey」完全对不上。
+
+先看当前实现确认根因，再看怎么改。
+
+<</METADATA>>>
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "grep",
+            "args": {"pattern": "draw_card|DrawCardFromZone", "path": "Assets/LocalAssets/Scripts/CardLogic", "include": "*.cs", "context_lines": 5}
+        },
+        {
+            "tool": "grep",
+            "args": {"pattern": "DrawCardFromZone|DrawCardInternal", "path": "Tools/CardConsole", "include": "*.cs", "context_lines": 5}
+        }
+    ]
+}
+```
+<<</METADATA>>>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "grep",
+            "args": {"pattern": "draw_card|DrawCardFromZone", "path": "Assets/LocalAssets/Scripts/CardLogic", "include": "*.cs", "context_lines": 5}
+        },
+        {
+            "tool": "grep",
+            "args": {"pattern": "DrawCardFromZone|DrawCardInternal", "path": "Tools/CardConsole", "include": "*.cs", "context_lines": 5}
+        }
+    ]
+}
+                                                                            ----speech_content----
+看到了。special_02 的 `draw_card` 抽出了 ukraine_02，但它只是被 Log 了一句就丢弃了——没有被翻面、没有被 resolve。这跟卡面原文「to represent a random encounter on your journey」完全对不上。
+
+先看当前实现确认根因，再看怎么改。
+
+                                                                            ----raw_minus_cognition----
+看到了。special_02 的 `draw_card` 抽出了 ukraine_02，但它只是被 Log 了一句就丢弃了——没有被翻面、没有被 resolve。这跟卡面原文「to represent a random encounter on your journey」完全对不上。
+
+先看当前实现确认根因，再看怎么改。
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "grep",
+            "args": {"pattern": "draw_card|DrawCardFromZone", "path": "Assets/LocalAssets/Scripts/CardLogic", "include": "*.cs", "context_lines": 5}
+        },
+        {
+            "tool": "grep",
+            "args": {"pattern": "DrawCardFromZone|DrawCardInternal", "path": "Tools/CardConsole", "include": "*.cs", "context_lines": 5}
+        }
+    ]
+}
+```
+<<</METADATA>>>

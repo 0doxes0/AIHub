@@ -17,10 +17,12 @@ build/
 
 # Session & Persona Data (Generated content)
 sessions/
-personas/
+
+# Backup data (runtime)
+.ai_hub/backups/
 
 # Configuration (Local sensitive data)
-config.py
+config/providers.py
 
 # OS specific
 .DS_Store
@@ -30,3 +32,4 @@ Thumbs.db
 scripts/research_embedding.py
 /scripts
 *.png
+start_ai_hub.bat

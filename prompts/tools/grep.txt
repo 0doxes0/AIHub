@@ -1,0 +1,4 @@
+- grep — search file contents with a regex. Uses ripgrep when available.
+  args: {"pattern": "regex", "path": "dir/to/search", "include": "*.py", "context_lines": 2}
+  Defaults: path=project root, include="*", context_lines=2. Case-insensitive. Refine your pattern to keep your queries narrow. Use context_lines if you need more surrounding context.
+  Output limit: 20,000 chars total, 300 chars per line. If you see [Output truncated], there is more content that was not shown. Refine your pattern or narrow the search path, then re-run the search. Do not make decisions based on incomplete results.

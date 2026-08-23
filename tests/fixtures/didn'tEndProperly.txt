@@ -1,0 +1,131 @@
+                                                                            ----INPUT----
+实现前还差两个调用关系需要确认：`_assemble_context()` 的全部调用方，以及它的返回值是否能安全地从 `model_key` 升级为完整的已解析 profile 配置。确认后会一次性改共享解析器、Conductor、MemoryCompressor、`settings.json` 和 21 个 Blueprint；全局覆盖保持原有字段与优先级不变。
+
+<<<METADATA>>>
+```json
+{
+  "tool_calls": [
+    {
+      "tool": "grep",
+      "args": {
+        "pattern": "_assemble_context\\(",
+        "path": "src",
+        "include": "*.py",
+        "context_lines": 2
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "src/conductor.py",
+        "start_line": 20,
+        "end_line": 40
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "src/conductor.py",
+        "start_line": 390,
+        "end_line": 630
+      }
+    },
+    {
+      "tool": "grep",
+      "args": {
+        "pattern": "\"llm_model\"|\"temperature\"|\"params\"",
+        "path": "blueprints/agents",
+        "include": "agent.json",
+        "context_lines": 0
+      }
+    }
+  ]
+}
+```
+                                                                            ----metadata_json----
+{
+  "tool_calls": [
+    {
+      "tool": "grep",
+      "args": {
+        "pattern": "_assemble_context\\(",
+        "path": "src",
+        "include": "*.py",
+        "context_lines": 2
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "src/conductor.py",
+        "start_line": 20,
+        "end_line": 40
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "src/conductor.py",
+        "start_line": 390,
+        "end_line": 630
+      }
+    },
+    {
+      "tool": "grep",
+      "args": {
+        "pattern": "\"llm_model\"|\"temperature\"|\"params\"",
+        "path": "blueprints/agents",
+        "include": "agent.json",
+        "context_lines": 0
+      }
+    }
+  ]
+}
+                                                                            ----speech_content----
+实现前还差两个调用关系需要确认：`_assemble_context()` 的全部调用方，以及它的返回值是否能安全地从 `model_key` 升级为完整的已解析 profile 配置。确认后会一次性改共享解析器、Conductor、MemoryCompressor、`settings.json` 和 21 个 Blueprint；全局覆盖保持原有字段与优先级不变。
+
+                                                                            ----raw_minus_cognition----
+实现前还差两个调用关系需要确认：`_assemble_context()` 的全部调用方，以及它的返回值是否能安全地从 `model_key` 升级为完整的已解析 profile 配置。确认后会一次性改共享解析器、Conductor、MemoryCompressor、`settings.json` 和 21 个 Blueprint；全局覆盖保持原有字段与优先级不变。
+
+<<<METADATA>>>
+```json
+{
+  "tool_calls": [
+    {
+      "tool": "grep",
+      "args": {
+        "pattern": "_assemble_context\\(",
+        "path": "src",
+        "include": "*.py",
+        "context_lines": 2
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "src/conductor.py",
+        "start_line": 20,
+        "end_line": 40
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "src/conductor.py",
+        "start_line": 390,
+        "end_line": 630
+      }
+    },
+    {
+      "tool": "grep",
+      "args": {
+        "pattern": "\"llm_model\"|\"temperature\"|\"params\"",
+        "path": "blueprints/agents",
+        "include": "agent.json",
+        "context_lines": 0
+      }
+    }
+  ]
+}
+```
+<<</METADATA>>>

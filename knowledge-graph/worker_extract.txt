@@ -1,0 +1,422 @@
+
+============================================================
+FILE: ./server.js
+============================================================
+
+--- SECTION: server.js 完整文件 ---
+const express = require('express');
+const cors = require('cors');
+require('dotenv').config();
+const { driver, verifyConnection } = require('./db');
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// 测试写入节点
+app.post('/nodes', async (req, res) => {
+  const { name, type, summary } = req.body;
+  const session = driver.session();
+  try {
+    const result = await session.run(
+      `CREATE (n:Node {id: randomUUID(), name: $name, type: $type, summary: $summary, createdAt: datetime()})
+       RETURN n`,
+      { name, type, summary }
+    );
+    const node = result.records[0].get('n').properties;
+    res.json(node);
+  } finally {
+    await session.close();
+  }
+});
+
+// 读取所有节点，走NodeLayout->Node路径，合并返回布局和内容字段
+app.get('/nodes', async (req, res) => {
+  const session = driver.session();
+  try {
+    const result = await session.run(
+      `MATCH (nl:NodeLayout)-[:RENDERS]->(n:Node)
+       MATCH (nl)-[:APPEARS_IN]->(p:Projection {id: 'default'})
+       RETURN n, nl`
+    );
+    const nodes = result.records.map(r => ({
+      ...r.get('n').properties,
+      layoutId: r.get('nl').properties.id,
+      x: r.get('nl').properties.x,
+      y: r.get('nl').properties.y,
+      refx: r.get('nl').properties.refx ?? null,
+      refy: r.get('nl').properties.refy ?? null,
+      mobility: r.get('nl').properties.mobility ?? 'adaptive',
+      weight: r.get('nl').properties.weight ?? 0.6,
+    }));
+    res.json(nodes);
+  } finally {
+    await session.close();
+  }
+});
+
+// 批量更新NodeLayout属性（undo/redo用）
+app.patch('/nodes/batch/layout', async (req, res) => {
+  const { nodes, affected } = req.body;
+  const hasNodes = Array.isArray(nodes) && nodes.length > 0;
+  const hasAffected = Array.isArray(affected) && affected.length > 0;
+  if (!hasNodes && !hasAffected) {
+    return res.status(400).json({ error: 'nodes or affected array required' });
+  }
+  const session = driver.session();
+  try {
+    let totalUpdated = 0;
+    // 批量更新全量坐标+属性
+    if (hasNodes) {
+      const result = await session.run(
+        `UNWIND $nodes AS node
+         MATCH (nl:NodeLayout)-[:RENDERS]->(n:Node {id: node.id})
+         SET nl.x = node.x,
+             nl.y = node.y,
+             nl.refx = node.refx,
+             nl.refy = node.refy,
+             nl.mobility = node.mobility,
+             nl.weight = node.weight,
+             nl.refStrength = node.refStrength
+         RETURN count(nl) as updated`,
+        { nodes }
+      );
+      totalUpdated += result.records[0].get('updated').toNumber();
+    }
+    // 批量更新affected属性（weight/mobility/refStrength/refPoint）
+    if (hasAffected) {
+      const result = await session.run(
+        `UNWIND $affected AS a
+         MATCH (nl:NodeLayout)-[:RENDERS]->(n:Node {id: a.nodeId})
+         SET nl += a.props
+         RETURN count(nl) as updated`,
+        { affected: affected.map(a => {
+          const props = {};
+          if (a.weight !== undefined) props.weight = a.weight;
+          if (a.mobility !== undefined) props.mobility = a.mobility;
+          if (a.refStrength !== undefined) props.refStrength = a.refStrength;
+          if (a.refx !== undefined) { props.refx = a.refx; props.refy = a.refy; }
+          return { nodeId: a.nodeId, props };
+        })}
+      );
+      totalUpdated += result.records[0].get('updated').toNumber();
+    }
+    res.json({ updated: totalUpdated });
+  } finally {
+    await session.close();
+  }
+});
+
+// 更新NodeLayout属性（位置、mobility、weight等）
+app.patch('/nodes/:id/layout', async (req, res) => {
+  const { id } = req.params;
+  const { x, y, refx, refy, mobility, weight, refStrength } = req.body;
+  const session = driver.session();
+  try {
+    const setClauses = [];
+    const params = { nodeId: id };
+    if (x !== undefined)        { setClauses.push('nl.x = $x');               params.x = x; }
+    if (y !== undefined)        { setClauses.push('nl.y = $y');               params.y = y; }
+    if (refx !== undefined)     { setClauses.push('nl.refx = $refx');         params.refx = refx; }
+    if (refy !== undefined)     { setClauses.push('nl.refy = $refy');         params.refy = refy; }
+    if (mobility !== undefined) { setClauses.push('nl.mobility = $mobility'); params.mobility = mobility; }
+    if (weight !== undefined)   { setClauses.push('nl.weight = $weight');     params.weight = weight; }
+    if (refStrength !== undefined) { setClauses.push('nl.refStrength = $refStrength'); params.refStrength = refStrength; }
+
+    if (setClauses.length === 0) return res.status(400).json({ error: 'no fields to update' });
+
+    const result = await session.run(
+      `MATCH (nl:NodeLayout)-[:RENDERS]->(n:Node {id: $nodeId})
+       SET ${setClauses.join(', ')}
+       RETURN nl`,
+      params
+    );
+    if (result.records.length === 0) return res.status(404).json({ error: 'node not found' });
+    res.json(result.records[0].get('nl').properties);
+  } finally {
+    await session.close();
+  }
+});
+
+// 写入边
+app.post('/edges', async (req, res) => {
+  const { sourceId, targetId, type, comment } = req.body;
+  const session = driver.session();
+  try {
+    const result = await session.run(
+      `MATCH (a:Node {id: $sourceId}), (b:Node {id: $targetId})
+       CREATE (a)-[r:RELATES {id: randomUUID(), type: $type, comment: $comment}]->(b)
+       RETURN r, a.id as sourceId, b.id as targetId`,
+      { sourceId, targetId, type: type || 'relates', comment: comment || '' }
+    );
+    const record = result.records[0];
+    res.json({
+      ...record.get('r').properties,
+      sourceId: record.get('sourceId'),
+      targetId: record.get('targetId'),
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+// 读取所有边
+app.get('/edges', async (req, res) => {
+  const session = driver.session();
+  try {
+    const result = await session.run(
+      `MATCH (a:Node)-[r:RELATES]->(b:Node) RETURN r, a.id as sourceId, b.id as targetId`
+    );
+    const edges = result.records.map(rec => ({
+      ...rec.get('r').properties,
+      sourceId: rec.get('sourceId'),
+      targetId: rec.get('targetId'),
+    }));
+    res.json(edges);
+  } finally {
+    await session.close();
+  }
+});
+
+const PORT = process.env.PORT || 3001;
+app.listen(PORT, async () => {
+  await verifyConnection();
+  console.log(`Server running on http://localhost:${PORT}`);
+
+============================================================
+FILE: ./db.js
+============================================================
+
+--- SECTION: db.js 完整文件（仅用于了解接口） ---
+const neo4j = require('neo4j-driver');
+require('dotenv').config();
+
+const driver = neo4j.driver(
+  process.env.NEO4J_URI,
+  neo4j.auth.basic(process.env.NEO4J_USER, process.env.NEO4J_PASSWORD)
+);
+
+async function verifyConnection() {
+  const session = driver.session();
+  try {
+    await session.run('RETURN 1');
+    console.log('Neo4j connected successfully');
+  } finally {
+    await session.close();
+  }
+}
+
+module.exports = { driver, verifyConnection };
+
+============================================================
+FILE: ./src/store.js
+============================================================
+
+--- SECTION: store.js 完整文件 ---
+import { create } from 'zustand';
+import { FOCUS, LOD_THRESHOLDS } from './config';
+import { saveStacks } from './persistence';
+
+// 持久化 debounce：栈变化后 500ms 写入 IndexedDB，避免高频写入
+let _persistTimer = null;
+function _schedulePersist() {
+  if (_persistTimer) clearTimeout(_persistTimer);
+  _persistTimer = setTimeout(() => {
+    const { undoStack, redoStack } = useStore.getState();
+    saveStacks(undoStack, redoStack);
+  }, 500);
+}
+
+export const useStore = create((set, get) => ({
+  nodes: [],
+  edges: [],
+  selectedNodeIds: new Set(),
+  viewport: { x: 0, y: 0, zoom: 1 },
+  mode: 'normal', // normal | focus | edit
+  currentProjectionId: 'default',
+
+  focusNodeId: null,
+  focusNodeCoords: {}, // { [nodeId]: { x, y } } 临时坐标层，仅focus mode有效
+  focusHopMap: {},     // { [nodeId]: hopCount }
+  focusTreeEdgeIds: new Set(), // Dijkstra最短路径树上的边ID，focus mode下只渲染这些
+
+  refEditNodeId: null,
+
+  settings: {
+    focusHops: FOCUS.DEFAULT_HOPS,
+    hopRadiusX: FOCUS.HOP_RADIUS_X,
+    hopRadiusY: FOCUS.HOP_RADIUS_Y,
+    nodeWeightInfluence: FOCUS.NODE_WEIGHT_INFLUENCE,
+    edgeWeightInfluence: FOCUS.EDGE_WEIGHT_INFLUENCE,
+    lodBias: 1.0,
+    dampening: 0.5,
+  },
+
+  setNodes: (nodes) => set({ nodes }),
+  setEdges: (edges) => set({ edges }),
+  setViewport: (viewport) => set({ viewport }),
+  setMode: (mode) => set({ mode }),
+  updateSettings: (patch) => set((state) => ({
+    settings: { ...state.settings, ...patch },
+  })),
+
+  toggleSelectNode: (id) => set((state) => {
+    const next = new Set(state.selectedNodeIds);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return { selectedNodeIds: next };
+  }),
+  selectNode: (id) => set((state) => {
+    if (state.selectedNodeIds.has(id)) return {};
+    const next = new Set(state.selectedNodeIds);
+    next.add(id);
+    return { selectedNodeIds: next };
+  }),
+  deselectNode: (id) => set((state) => {
+    if (!state.selectedNodeIds.has(id)) return {};
+    const next = new Set(state.selectedNodeIds);
+    next.delete(id);
+    return { selectedNodeIds: next };
+  }),
+  clearSelection: () => set({ selectedNodeIds: new Set() }),
+
+  setRefEditNode: (id) => set({ refEditNodeId: id }),
+  enterFocus: (nodeId) => set({ mode: 'focus', focusNodeId: nodeId, focusNodeCoords: {}, focusHopMap: {}, focusTreeEdgeIds: new Set() }),
+  exitFocus: () => set({ mode: 'normal', focusNodeId: null, focusNodeCoords: {}, focusHopMap: {}, focusTreeEdgeIds: new Set(), selectedNodeIds: new Set() }),
+  setFocusNodeCoords: (coords) => set({ focusNodeCoords: coords }),
+  setFocusHopMap: (hopMap) => set({ focusHopMap: hopMap }),
+  setFocusTreeEdgeIds: (ids) => set({ focusTreeEdgeIds: ids }),
+
+  // ─── undo/redo ──────────────────────────────────────────────────────────
+  // Action: { type, undoState:{nodes}|null, redoState:{nodes}|null, affected:[{nodeId,oldXxx,newXxx}], draggedNodeIds? }
+  // 力学操作(drag/setMobility/setRefStrength/setRefPoint)：undoState/redoState为全量节点状态
+  // setWeight：undoState/redoState均为null，仅通过affected恢复
+  undoStack: [],
+  redoStack: [],
+  undoRedoVersion: 0,         // undo/redo时递增，驱动Sidebar等组件刷新本地state
+
+  /** 深拷贝当前所有节点的可恢复字段（不含fx/fy，那是力学内部状态） */
+  _captureFullState: () => {
+    const { nodes } = get();
+    return nodes.map(n => ({
+      id: n.id, x: n.x, y: n.y,
+      weight: n.weight, mobility: n.mobility,
+      refx: n.refx, refy: n.refy, refStrength: n.refStrength,
+    }));
+
+============================================================
+FILE: ./src/Sidebar.jsx
+============================================================
+
+--- SECTION: Sidebar.jsx 完整文件 ---
+// src/Sidebar.jsx
+import { useEffect, useRef, useState }
+
+============================================================
+FILE: ./src/App.jsx
+============================================================
+
+--- SECTION: 节点 click handler（进入focus + 选中逻辑） ---
+.on('click', (event, d) => {
+            event.stopPropagation();
+            if (event.altKey) return;
+            if (dragStateRef.current?.moved) return;
+            if (svgRef.current?._dragJustEnded) return;
+            const { refEditNodeId, setRefEditNode } = useStore.getState();
+            if (refEditNodeId) { setRefEditNode(null); return; }
+
+            const { mode, focusNodeId, settings, nodes, edges, enterFocus, exitFocus, toggleSelectNode, clearSelection } = useStore.getState();
+
+            if (event.ctrlKey || event.metaKey) {
+              toggleSelectNode(d.id);
+              return;
+            }
+
+            if (mode === 'focus' && focusNodeId === d.id) {
+              exitFocus();
+              return;
+            }
+            if (mode !== 'focus' && svgRef.current) {
+              const vt = d3.zoomTransform(svgRef.current);
+              originalCoordsRef.current = { __viewport: { k: vt.k, x: vt.x, y: vt.y } };
+              nodes.forEach(n => { originalCoordsRef.current[n.id] = { x: n.x, y: n.y }; });
+            }
+            clearSelection();
+            enterFocus(d.id);
+            const visibleIds = computeFocusVisible(d.id, edges, settings.focusHops);
+            runFocusForceRef.current?.(d.id, visibleIds, nodes, edges);
+
+--- SECTION: 全局 click handler（退出focus / 清除refEdit） ---
+d3.select(svgRef.current).on('click', (event) => {
+      if (event.ctrlKey || event.metaKey) return;
+      const { mode, focusNodeId, exitFocus, refEditNodeId, setRefEditNode } = useStore.getState();
+      if (refEditNodeId) {
+        if (wasJustDropped()) return;
+        setRefEditNode(null);
+        return;
+      }
+      if (mode === 'focus') {
+        exitFocusTargetRef.current = focusNodeId;
+        exitFocus();
+      }
+    }).on('dblclick', (event) => {
+
+--- SECTION: 键盘事件处理（Escape退出focus, Ctrl+Z/Y undo/redo） ---
+const onKeyDown = (e) => {
+      // Ctrl+Shift+Z / Ctrl+Y: redo（用code避免Shift影响key的大小写）
+      if (e.ctrlKey && !e.shiftKey && e.code === 'KeyY') {
+        e.preventDefault();
+        useStore.getState().redo();
+        return;
+      }
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyZ') {
+        e.preventDefault();
+        useStore.getState().redo();
+        return;
+      }
+      // Ctrl+Z: undo
+      if (e.ctrlKey && !e.shiftKey && e.code === 'KeyZ') {
+        e.preventDefault();
+        useStore.getState().undo();
+        return;
+      }
+      if (e.key === 'Escape') {
+        const { mode, focusNodeId, exitFocus } = useStore.getState();
+        if (mode === 'focus') {
+          exitFocusTargetRef.current = focusNodeId;
+          exitFocus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+============================================================
+FILE: ./src/refEditLayer.js
+============================================================
+
+--- SECTION: refEditLayer 完整文件（仅用于了解接口） ---
+import * as d3 from 'd3';
+import { useStore }
+
+============================================================
+FILE: ./src/workers/force.worker.js
+============================================================
+
+--- SECTION: Worker message handler（了解接收的消息类型） ---
+self.onmessage = (e) => {
+  const { type, payload } = e.data;
+
+  switch (type) {
+    case 'init': {
+      nodes = payload.nodes.map(n => ({
+        ...n, vx: n.vx ?? 0, vy: n.vy ?? 0,
+      }));
+      edges = payload.edges || [];
+      params = { ...DEFAULTS, ...payload.params };
+
+============================================================
+FILE: ./src/useForceWorker.js
+============================================================
+
+--- SECTION: useForceWorker 完整文件（仅用于了解接口） ---
+// useForceWorker.js
+import { useEffect, useRef, useCallback }

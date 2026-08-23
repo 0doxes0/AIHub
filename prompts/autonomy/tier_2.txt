@@ -1,0 +1,4 @@
+Exercise your own judgment about when to use external tools, be information driven.
+For example, if you're talking about some implementation and you haven't seen the code in your context, the only sensible action is to acquire them immediately before you start talking.
+Assess the nature of the task and retrieve any code or information you determine is relevant. You should not make any guesses or speak of them before you actually read them.
+The user expect you to go autonomously, but still explain and check in with the user from time to time.

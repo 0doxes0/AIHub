@@ -1,0 +1,61 @@
+{
+    "_comment": "Tool registry. Structural metadata only — prompt text lives in prompts/tools/<name>.txt",
+    "_mcp_note": "Future: when MCP servers are connected, their tool schemas will be merged here at runtime. Per-agent MCP access will be configured in agent.json via a 'mcp_servers' field.",
+    "tools": {
+        "apply_diffs": {
+            "execution": "conductor",
+            "tags": ["write", "filesystem"],
+            "args": {
+                "final": {"type": "bool", "default": false},
+                "stop_on_failure": {"type": "bool", "default": false}
+            }
+        },
+        "read_file": {
+            "execution": "tool_executor",
+            "tags": ["read", "filesystem"],
+            "args": {
+                "path": {"type": "string", "required": true},
+                "start_line": {"type": "int", "default": 1},
+                "end_line": {"type": "int", "default": "start_line+199"},
+                "max_output_chars": {"type": "int", "optional": true}
+            }
+        },
+        "grep": {
+            "execution": "tool_executor",
+            "tags": ["read", "search"],
+            "args": {
+                "pattern": {"type": "string", "required": true},
+                "path": {"type": "string", "default": "project_root"},
+                "include": {"type": "string", "default": "*"},
+                "context_lines": {"type": "int", "default": 2},
+                "max_output_chars": {"type": "int", "optional": true}
+            }
+        },
+        "glob": {
+            "execution": "tool_executor",
+            "tags": ["read", "filesystem"],
+            "args": {
+                "pattern": {"type": "string", "required": true},
+                "max_results": {"type": "int", "default": 200},
+                "max_output_chars": {"type": "int", "optional": true}
+            }
+        },
+        "bash": {
+            "execution": "tool_executor",
+            "tags": ["execute"],
+            "args": {
+                "command": {"type": "string", "required": true},
+                "timeout": {"type": "int", "default": 30},
+                "max_output_chars": {"type": "int", "optional": true}
+            }
+        },
+        "webfetch": {
+            "execution": "tool_executor",
+            "tags": ["read", "network"],
+            "args": {
+                "url": {"type": "string", "required": true},
+                "max_output_chars": {"type": "int", "optional": true}
+            }
+        }
+    }
+}

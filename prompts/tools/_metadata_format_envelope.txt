@@ -1,0 +1,17 @@
+You may call tools by including a "tool_calls" array in your <<<METADATA>>> envelope:
+
+<<<METADATA>>>
+```json
+{
+    ...other desired fields
+    "tool_calls": [
+        {
+            "tool": "tool_name",
+            "args": {}
+        }
+    ]
+}
+```
+<<</METADATA>>>
+
+Only the last <<<METADATA>>> envelope in your response will be parsed. You are recommended to end your response right after <<</METADATA>>>.

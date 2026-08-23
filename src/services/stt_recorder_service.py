@@ -6,13 +6,14 @@ import time
 import sys
 import base64
 import numpy as np
+import argparse
 
 # --- 依赖与配置 ---
 try:
     import torch
     # 尝试加载模型,如果失败则禁用 Silero
     silero_vad_model, _ = torch.hub.load(repo_or_dir='snakers4/silero-vad', model='silero_vad', onnx=True, trust_repo=True)
-    SILERO_ENABLED = True
+    SILERO_ENABLED = True # whisper (literal) 时可暂时关闭SILERO
     print("[Recorder] Silero VAD 加载成功.", file=sys.stderr, flush=True)
 except Exception as e:
     print(f"[Recorder] Silero VAD 加载失败: {e}. 将仅使用 WebRTC VAD.", file=sys.stderr, flush=True)
@@ -27,7 +28,7 @@ SILERO_CHUNK_SIZE = 1024 # Silero VAD 期望的块大小(512 samples)
 
 # --- 可调参数 ---
 WEBRTC_SENSITIVITY = 3 # int 0-3,值越高越敏感
-SILERO_SENSITIVITY = 0.8 # 值越低越不敏感
+SILERO_SENSITIVITY = 0.5 # 值越低越敏感
 POST_SPEECH_SILENCE_SECONDS = 1.2
 MIN_LENGTH_OF_RECORDING = 0.35
 PRE_SPEECH_BUFFER_SECONDS = 0.3 # 保留语音开始前0.3秒的音频
@@ -128,7 +129,7 @@ class RecorderService:
                 
                 is_webrtc_speech = self.vad.is_speech(chunk_bytes, RATE)
                 is_silero_speech = self._is_speech(chunk_bytes)
-                is_speech_currently = is_webrtc_speech and is_silero_speech
+                is_speech_currently = is_webrtc_speech and not (SILERO_ENABLED ^ is_silero_speech)
 
                 # --- 状态机控制逻辑 ---
                 if is_speech_currently:
@@ -197,6 +198,15 @@ class RecorderService:
         log_event("SERVICE_STOPPED")
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description='STT Recorder Service')
+    parser.add_argument('--silero-sensitivity', type=float, default=0.5,
+                        help='Silero VAD sensitivity threshold (0.0-1.0, lower = more sensitive)')
+    args = parser.parse_args()
+    
+    # 使用 CLI 参数覆盖默认 sensitivity
+    SILERO_SENSITIVITY = args.silero_sensitivity
+    log_event(f"SILERO_SENSITIVITY_SET_TO {SILERO_SENSITIVITY}")
+    
     service = RecorderService()
     try:
         service.run()

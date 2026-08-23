@@ -2,7 +2,6 @@
 # NO GEVENT HERE. This is a standard Python script.
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 import os
@@ -14,20 +13,6 @@ import atexit
 import threading
 import queue
 
-# --- 配置文件自动创建逻辑 ---
-CONFIG_FILE = "config.py"
-TEMPLATE_FILE = "config_template.py"
-
-if not os.path.exists(CONFIG_FILE):
-    if os.path.exists(TEMPLATE_FILE):
-        print(f"[Launcher-Setup] '{CONFIG_FILE}' not found. Creating from template '{TEMPLATE_FILE}'...")
-        shutil.copy(TEMPLATE_FILE, CONFIG_FILE)
-        print(f"[Launcher-Setup] '{CONFIG_FILE}' created. Please fill in your API keys.")
-        print("[Launcher-Setup] Exiting. Please configure your API keys in config.py before running again.")
-        sys.exit(1)
-    else:
-        print(f"[Launcher-Setup] CRITICAL: '{CONFIG_FILE}' and '{TEMPLATE_FILE}' not found. Cannot start.")
-        sys.exit(1)
 # --- 配置 ---
 # 定义每个服务和它监听的端口
 SERVICE_CONFIG = {

@@ -1,0 +1,108 @@
+                                                                            ----INPUT----
+我需要看两段代码：ConsoleGameActions 的字段区（加 `_deferCapacity` 字段需要知道放哪），以及 AutoDrawAndPlay/HandleStay 的完整结构。
+
+先拿这些，齐了就写 DIFF。
+
+<***METADATA***>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/ConsoleGameActions.cs",
+                "start_line": 1,
+                "end_line": 45
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/Program.cs",
+                "start_line": 530,
+                "end_line": 625
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/Program.cs",
+                "start_line": 755,
+                "end_line": 830
+            }
+        }
+    ]
+}
+```
+<<</METADATA>>>
+                                                                            ----metadata_json----
+{
+    "tool_calls": [
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/ConsoleGameActions.cs",
+                "start_line": 1,
+                "end_line": 45
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/Program.cs",
+                "start_line": 530,
+                "end_line": 625
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/Program.cs",
+                "start_line": 755,
+                "end_line": 830
+            }
+        }
+    ]
+}
+                                                                            ----speech_content----
+我需要看两段代码：ConsoleGameActions 的字段区（加 `_deferCapacity` 字段需要知道放哪），以及 AutoDrawAndPlay/HandleStay 的完整结构。
+
+先拿这些，齐了就写 DIFF。
+
+                                                                            ----raw_minus_cognition----
+我需要看两段代码：ConsoleGameActions 的字段区（加 `_deferCapacity` 字段需要知道放哪），以及 AutoDrawAndPlay/HandleStay 的完整结构。
+
+先拿这些，齐了就写 DIFF。
+
+<<<METADATA>>>
+```json
+{
+    "tool_calls": [
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/ConsoleGameActions.cs",
+                "start_line": 1,
+                "end_line": 45
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/Program.cs",
+                "start_line": 530,
+                "end_line": 625
+            }
+        },
+        {
+            "tool": "read_file",
+            "args": {
+                "path": "Tools/CardConsole/Program.cs",
+                "start_line": 755,
+                "end_line": 830
+            }
+        }
+    ]
+}
+```
+<<</METADATA>>>

@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drag Connection Arrival Feedback</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 980px;
+      min-height: 100vh;
+      color: #d9e9ff;
+      background: radial-gradient(ellipse at 50% 42%, #17365b70, transparent 46%), radial-gradient(ellipse at 12% 90%, #2c17574a, transparent 40%), #07070f;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header { display: flex; align-items: baseline; gap: 1.1rem; height: 4.5rem; padding: 1.25rem 2rem; border-bottom: 1px solid #8bc9ff1d; background: #090b1599; }
+    h1 { margin: 0; font-size: 1rem; font-weight: 650; letter-spacing: .04em; }
+    header p { margin: 0; color: #849bbd; font-size: .78rem; }
+    #stage { display: block; width: 100%; height: calc(100vh - 4.5rem); min-height: 640px; touch-action: none; }
+    .card { fill: #0b1220a6; stroke: #85c8ff29; stroke-width: 1; }
+    .label { fill: #e0efff; font-size: 14px; font-weight: 650; text-anchor: middle; letter-spacing: .06em; pointer-events: none; }
+    .subtitle { fill: #7e97ba; font-size: 11px; text-anchor: middle; pointer-events: none; }
+    .note { fill: #526c91; font-size: 10px; text-anchor: middle; pointer-events: none; }
+    .node-ring { fill: #17334a55; stroke: #a5d9ffcc; stroke-width: 1.35; pointer-events: none; }
+    .node-core { fill: #8bdfff; pointer-events: none; }
+    .source-hit { fill: transparent; cursor: crosshair; }
+    .target-zone { fill: transparent; stroke: #8edfff18; stroke-width: 1; stroke-dasharray: 2 5; pointer-events: none; }
+    .connection-line { fill: none; stroke: #c9efff; stroke-width: 1.25; stroke-dasharray: 4 5; opacity: 0; pointer-events: none; }
+    .connection-line.active { opacity: .76; animation: edgeFlow .48s linear infinite; }
+    .feedback { pointer-events: none; }
+    .feedback * { vector-effect: non-scaling-stroke; }
+    #instruction { fill: #6f87aa; font-size: 12px; text-anchor: middle; pointer-events: none; }
+    @keyframes edgeFlow { to { stroke-dashoffset: -18; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Connection arrival feedback</h1>
+    <p>从左侧 source 环按住并拖到右侧 target 环。共同基线是流动虚线；观察“搭上”的两端与线如何共同反应。</p>
+  </header>
+  <svg id="stage" viewBox="0 0 1200 760" aria-label="Drag connection arrival feedback gallery">
+    <defs>
+      <filter id="glow-soft" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="2.8" result="blur"></feGaussianBlur><feMerge><feMergeNode in="blur"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge></filter>
+      <filter id="glow-faint" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="1.6" result="blur"></feGaussianBlur><feMerge><feMergeNode in="blur"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge></filter>
+    </defs>
+    <text id="instruction" x="600" y="48">PRESS SOURCE · HOLD OVER TARGET TO TRIGGER ARRIVAL</text>
+  </svg>
+  <script>
+    (() => {
+      const NS = 'http://www.w3.org/2000/svg';
+      const stage = document.getElementById('stage');
+      let active = null;
+      const variants = [
+        { id: 'symmetric', title: 'SYMMETRIC', subtitle: '依次双端 Tether', note: 'source locks once · target repeats it on arrival', x: 310, y: 205 },
+        { id: 'resonance', title: 'RESONANCE', subtitle: '持续共鸣', note: 'both ends and the link stay softly alive', x: 850, y: 205 },
+        { id: 'transfer', title: 'TRANSFER', subtitle: '端点引导', note: 'cursor glow until arrival · target receives tension', x: 310, y: 505 },
+        { id: 'bridge', title: 'BRIDGE', subtitle: '缓慢成桥', note: 'a restrained relation settles into place', x: 850, y: 505 },
+      ];
+
+      function svg(tag) { return document.createElementNS(NS, tag); }
+      function set(el, attrs) { Object.entries(attrs).forEach(([name, value]) => el.setAttribute(name, value)); return el; }
+      function circle(attrs) { return set(svg('circle'), attrs); }
+      function easeOut(t) { return 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3); }
+      function pt(event) {
+        const rect = stage.getBoundingClientRect();
+        const box = stage.viewBox.baseVal;
+        return { x: (event.clientX - rect.left) * box.width / rect.width, y: (event.clientY - rect.top) * box.height / rect.height };
+      }
+      function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+      variants.forEach((variant) => {
+        const source = { x: variant.x - 100, y: variant.y };
+        const target = { x: variant.x + 100, y: variant.y };
+        const card = set(svg('rect'), { class: 'card', x: variant.x - 225, y: variant.y - 120, width: 450, height: 240, rx: 10 });
+        const group = set(svg('g'), { class: 'candidate', 'data-id': variant.id });
+        const line = set(svg('path'), { class: 'connection-line' });
+        const sourceRing = circle({ class: 'node-ring', cx: source.x, cy: source.y, r: 27 });
+        const sourceCore = circle({ class: 'node-core', cx: source.x, cy: source.y, r: 2.7 });
+        const sourceHit = circle({ class: 'source-hit', cx: source.x, cy: source.y, r: 39 });
+        const targetZone = circle({ class: 'target-zone', cx: target.x, cy: target.y, r: 43 });
+        const targetRing = circle({ class: 'node-ring', cx: target.x, cy: target.y, r: 27 });
+        const targetCore = circle({ class: 'node-core', cx: target.x, cy: target.y, r: 2.7 });
+        const label = set(svg('text'), { class: 'label', x: variant.x, y: variant.y + 69 }); label.textContent = variant.title;
+        const subtitle = set(svg('text'), { class: 'subtitle', x: variant.x, y: variant.y + 90 }); subtitle.textContent = variant.subtitle;
+        const note = set(svg('text'), { class: 'note', x: variant.x, y: variant.y + 109 }); note.textContent = variant.note;
+        group.append(line, sourceRing, sourceCore, sourceHit, targetZone, targetRing, targetCore, label, subtitle, note);
+        stage.append(card, group);
+        sourceHit.addEventListener('mousedown', (event) => start(group, variant, source, target, line, event));
+      });
+
+      function start(group, variant, source, target, line, event) {
+        event.preventDefault();
+        stop();
+        const feedback = set(svg('g'), { class: `feedback ${variant.id}` });
+        group.insertBefore(feedback, group.firstChild);
+        active = { group, variant, source, target, line, feedback, startedAt: performance.now(), targetEnteredAt: null, point: source, raf: null };
+        update(event);
+        render(performance.now());
+      }
+
+      function update(event) {
+        if (!active) return;
+        const point = pt(event);
+        active.point = point;
+        const dx = point.x - active.source.x;
+        const dy = point.y - active.source.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const sourceStart = { x: active.source.x + dx / d * 27, y: active.source.y + dy / d * 27 };
+        const overTarget = distance(point, active.target) < 43;
+        let end = point;
+        if (overTarget) {
+          const tdx = active.target.x - active.source.x;
+          const tdy = active.target.y - active.source.y;
+          const td = Math.hypot(tdx, tdy) || 1;
+          end = { x: active.target.x - tdx / td * 27, y: active.target.y - tdy / td * 27 };
+          if (active.targetEnteredAt == null) active.targetEnteredAt = performance.now();
+        } else {
+          active.targetEnteredAt = null;
+        }
+        active.line.setAttribute('d', `M ${sourceStart.x} ${sourceStart.y} L ${end.x} ${end.y}`);
+        active.line.classList.add('active');
+      }
+
+      function render(now) {
+        if (!active) return;
+        const effect = active;
+        effect.feedback.replaceChildren();
+        drawSourceLock(effect, now);
+        if (effect.targetEnteredAt != null) {
+          draw[effect.variant.id](effect, now - effect.targetEnteredAt, now);
+        } else if (drawApproach[effect.variant.id]) {
+          drawApproach[effect.variant.id](effect, now);
+        }
+        effect.raf = requestAnimationFrame(render);
+      }
+
+      function drawSourceLock(effect, now) {
+        const t = Math.min(1, (now - effect.startedAt) / 400);
+        const converge = easeOut(t / .72);
+        const hold = Math.max(0, 1 - Math.max(0, (t - .6) / .4));
+        effect.feedback.append(
+          circle({ cx: effect.source.x, cy: effect.source.y, r: 46 - converge * 18, fill: 'none', stroke: '#b4f4ff', 'stroke-width': 1.05, 'stroke-opacity': (1 - converge) * .42, filter: 'url(#glow-faint)' }),
+          circle({ cx: effect.source.x, cy: effect.source.y, r: 28.5, fill: 'none', stroke: '#e4fdff', 'stroke-width': 1.8, 'stroke-opacity': hold * .42, filter: 'url(#glow-faint)' }),
+          circle({ cx: effect.source.x, cy: effect.source.y, r: 4.2, fill: '#cbfaff', opacity: hold * .38, filter: 'url(#glow-soft)' }),
+        );
+      }
+
+      const draw = {
+        symmetric(effect, elapsed) {
+          const t = Math.min(1, elapsed / 440);
+          drawArrivalTether(effect, effect.target, t, 1);
+        },
+        resonance(effect, elapsed) {
+          const settle = easeOut(Math.min(1, elapsed / 320));
+          const pulse = Math.sin(Math.min(1, elapsed / 430) * Math.PI);
+          drawConnectionGlow(effect, .18 + settle * .18 + pulse * .16);
+          [effect.source, effect.target].forEach((node) => {
+            effect.feedback.append(
+              circle({ cx: node.x, cy: node.y, r: 27 + pulse * 1.5, fill: 'none', stroke: '#effdff', 'stroke-width': 1.45 + pulse * .45, 'stroke-opacity': .22 + settle * .22 + pulse * .35, filter: 'url(#glow-soft)' }),
+              circle({ cx: node.x, cy: node.y, r: 3.4 + pulse * 3.2, fill: '#dfffff', opacity: .18 + settle * .18 + pulse * .3, filter: 'url(#glow-soft)' }),
+            );
+          });
+        },
+        transfer(effect, elapsed) {
+          drawTargetTension(effect, elapsed);
+        },
+        bridge(effect, elapsed) {
+          const snapT = Math.min(1, elapsed / 460);
+          const snap = Math.sin(snapT * Math.PI);
+          const settled = Math.max(0, Math.min(1, (elapsed - 380) / 430));
+          drawConnectionGlow(effect, .08 + snap * .18 + settled * .07);
+          const source = effect.source;
+          const target = effect.target;
+          const direction = { x: (target.x - source.x) / 200, y: (target.y - source.y) / 200 };
+          [source, target].forEach((node, index) => {
+            const sign = index === 0 ? 1 : -1;
+            const shift = snap * 1.7 * sign;
+            effect.feedback.append(
+              circle({ cx: node.x + direction.x * shift, cy: node.y + direction.y * shift, r: 27 + snap * .8, fill: 'none', stroke: '#effdff', 'stroke-width': 1.2 + snap * .35, 'stroke-opacity': .12 + snap * .28 + settled * .1, filter: 'url(#glow-soft)' }),
+              circle({ cx: node.x, cy: node.y, r: 3.5 + snap * 2.2, fill: '#dfffff', opacity: .1 + snap * .23 + settled * .09, filter: 'url(#glow-soft)' }),
+            );
+          });
+        },
+      };
+
+      const drawApproach = {
+        transfer(effect, now) {
+          const pulse = .5 + .5 * Math.sin(now / 145);
+          const point = effect.point;
+          effect.feedback.append(
+            circle({ cx: point.x, cy: point.y, r: 4.4 + pulse * 2.1, fill: '#dfffff', opacity: .24 + pulse * .32, filter: 'url(#glow-soft)' }),
+            circle({ cx: point.x, cy: point.y, r: 8 + pulse * 3, fill: 'none', stroke: '#b8f5ff', 'stroke-width': 1.05, 'stroke-opacity': .12 + pulse * .24, filter: 'url(#glow-faint)' }),
+          );
+        },
+      };
+
+      function drawConnectionGlow(effect, opacity) {
+        effect.feedback.append(set(svg('line'), {
+          x1: effect.source.x + 27, y1: effect.source.y,
+          x2: effect.target.x - 27, y2: effect.target.y,
+          stroke: '#c8f7ff', 'stroke-width': 2.05,
+          'stroke-opacity': opacity, filter: 'url(#glow-soft)',
+        }));
+      }
+
+      function drawArrivalTether(effect, node, t, strength) {
+        const converge = easeOut(Math.min(1, t / .62));
+        const hold = Math.max(0, 1 - Math.max(0, (t - .58) / .42));
+        effect.feedback.append(
+          circle({ cx: node.x, cy: node.y, r: 42 - converge * 14, fill: 'none', stroke: '#b4f4ff', 'stroke-width': 1.02, 'stroke-opacity': (1 - converge) * .44 * strength, filter: 'url(#glow-faint)' }),
+          circle({ cx: node.x, cy: node.y, r: 28.5, fill: 'none', stroke: '#e4fdff', 'stroke-width': 1.75, 'stroke-opacity': hold * .46 * strength, filter: 'url(#glow-faint)' }),
+          circle({ cx: node.x, cy: node.y, r: 4.1, fill: '#cbfaff', opacity: hold * .4 * strength, filter: 'url(#glow-soft)' }),
+        );
+      }
+
+      function drawArrivalFlash(effect, node, t, strength) {
+        if (t <= 0) return;
+        const pulse = Math.sin(t * Math.PI);
+        effect.feedback.append(
+          circle({ cx: node.x, cy: node.y, r: 27 + pulse * 2.3, fill: 'none', stroke: '#effdff', 'stroke-width': 1.5 + pulse * .8, 'stroke-opacity': pulse * .72 * strength, filter: 'url(#glow-soft)' }),
+          circle({ cx: node.x, cy: node.y, r: 3.5 + pulse * 5.4, fill: '#e1fdff', opacity: pulse * .64 * strength, filter: 'url(#glow-soft)' }),
+        );
+      }
+
+      function drawTargetTension(effect, elapsed) {
+        const t = Math.min(1, elapsed / 410);
+        const pulse = Math.sin(t * Math.PI);
+        const direction = { x: effect.target.x - effect.source.x, y: effect.target.y - effect.source.y };
+        const length = Math.hypot(direction.x, direction.y) || 1;
+        direction.x /= length; direction.y /= length;
+        const start = { x: effect.target.x - direction.x * (27 + 52 * (1 - t)), y: effect.target.y - direction.y * (27 + 52 * (1 - t)) };
+        const end = { x: effect.target.x - direction.x * 27, y: effect.target.y - direction.y * 27 };
+        effect.feedback.append(
+          set(svg('line'), { x1: start.x, y1: start.y, x2: end.x, y2: end.y, stroke: '#e6fdff', 'stroke-width': 2.15 - t * .8, 'stroke-opacity': pulse * .7, filter: 'url(#glow-soft)' }),
+          circle({ cx: effect.target.x, cy: effect.target.y, r: 27 + pulse * 1.2, fill: 'none', stroke: '#d8fbff', 'stroke-width': 1.45 + pulse * .45, 'stroke-opacity': pulse * .68, filter: 'url(#glow-faint)' }),
+          circle({ cx: effect.target.x, cy: effect.target.y, r: 3.4 + pulse * 4.2, fill: '#dfffff', opacity: pulse * .52, filter: 'url(#glow-soft)' }),
+        );
+      }
+
+      function stop() {
+        if (!active) return;
+        if (active.raf != null) cancelAnimationFrame(active.raf);
+        active.feedback.remove();
+        active.line.classList.remove('active');
+        active.line.removeAttribute('d');
+        active = null;
+      }
+      stage.addEventListener('mousemove', update);
+      stage.addEventListener('mouseup', stop);
+      stage.addEventListener('mouseleave', stop);
+    })();
+  </script>
+</body>
+</html>

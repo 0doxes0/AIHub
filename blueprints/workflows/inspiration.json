@@ -1,0 +1,26 @@
+{
+    "workflow_id": "inspiration",
+    "color": "#FF9B44FF",
+    "display_name": "灵感发散",
+    "description": "面向创意任务的开方式探索工作流：剧情、游戏设计、概念探讨、理论分析",
+    "context_prompt_id": "inspiration",
+    "director_prompt_id": "inspiration",
+    "default_active_agent_ids": [
+        "sensible_servant",
+        "kokoro"
+    ],
+    "settings_template": {
+        "max_tool_rounds": 0,
+        "inject_timestamp": false, 
+        "memory": {
+            "max_context": 72,
+            "keep_context": 24,
+            "consolidation_threshold": 3,
+            "mode": "public_shared" 
+        },
+        "director": {
+            "invocation_interval": 0,
+            "model": "gpt-4.1-mini"
+        }
+    }
+}

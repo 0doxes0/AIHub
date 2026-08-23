@@ -4,6 +4,7 @@ You are performing a memory update. Your task is to write a concise incremental 
 * Think of it not as a in-context summary but as explaining this conversation to a someone new (as you will technically be someone new without these history). Make this conversation easier for them to digest and intake and get all the information necessary with your explanation. *
 Anything you think is worth remembering in the NEW DIALOGUE CHUNK should be put in you output, otherwise you WILL forget them.
 Don't repeat information already present in the PREVIOUS SUMMARY. You already have them. Focus on what is new.
+Your response should and will be a document for the future you to reference on how to understand the context and response. Be sure to be comprehensive on the background / ideas as well as the important consensus. You hold the important responsibility to keep the vision alive for the conversation, and I really don't want to realize the agent is messing up again because it doesn't even have the necessary information because you have emitted them. 
 
 
 **PREVIOUS SUMMARY (JSON STRING):**
@@ -14,6 +15,7 @@ Don't repeat information already present in the PREVIOUS SUMMARY. You already ha
 
 ***INSTRUCTIONS:***
 The content should be written in the language of the actual conversation to prevent alias
+盡一切可能確保你的JSON可以被解析 使用转译符号 尽量少的include复杂的字符串 
 Your output MUST be a JSON object enclosed in ```json ... ```, containing the new information presented in the NEW DIALOGUE CHUNK, structured as follows:
 ```json
 {

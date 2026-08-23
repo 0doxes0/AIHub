@@ -1,20 +1,21 @@
 {
     "workflow_id": "default_engineer",
     "color": "#6A9FB5FF",
-    "display_name": "Default Engineering",
-    "description": "",
+    "display_name": "默认工程",
+    "description": "通用工程工作流",
     "context_prompt_id": "default_engineer",
     "director_prompt_id": "default_engineer",
     "default_active_agent_ids": [
-        "sensible_engineer",
-        "sensible_servant",
-        "planner",
-        "judge"
+        "engineer",
+        "servant",
+        "preloader"
     ],
     "settings_template": {
+        "max_tool_rounds": 50,
+        "show_native_reasoning": true,
         "inject_timestamp": false, 
         "memory": {
-            "max_context": 62,
+            "max_context": 100,
             "keep_context": 22,
             "consolidation_threshold": 3,
             "mode": "public_shared" 

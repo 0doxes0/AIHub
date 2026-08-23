@@ -10,6 +10,8 @@ import base64
 
 TRANSCRIPTION_BLOCKLIST = {
     "Thank you.",
+    "Thank you very much.",
+    "Thanks for watching.",
     "Thank you for watching.",
     "Thank you for watching!",
     "Thanks for watching!",
@@ -19,7 +21,9 @@ TRANSCRIPTION_BLOCKLIST = {
     "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目",
     "I'll see you next time. Bye.",
     "See you next time. Bye.",
-    "Thanks for watching. Bye."
+    "Thanks for watching. Bye.",
+    "Thanks for watching. Bye!",
+    "Hold on, no! And I expected it to be done. When we get back to the 강 Release this made up卡 we'll see if there's anything we can do. I wanted to interview you a little, but I wanted to do it with you. I'll be right back rest of you!",
 }
 
 # --- 高精度日志探针 ---
