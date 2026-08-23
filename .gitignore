@@ -22,7 +22,7 @@ sessions/
 .ai_hub/backups/
 
 # Configuration (Local sensitive data)
-#config/providers.py
+config/providers.py
 
 # OS specific
 .DS_Store
